@@ -56,6 +56,9 @@ func buildReport(command, context string, repo []RepoSettingResult, labels []Lab
 			}
 			action = strings.TrimPrefix(string(r.Category), "would ")
 		}
+		if r.Category == LabelPreserved {
+			outcome, action = output.Preserved, "preserve"
+		}
 		if r.Category == LabelSkipScope {
 			outcome, action = output.Attention, "skip"
 		}
@@ -74,6 +77,9 @@ func buildReport(command, context string, repo []RepoSettingResult, labels []Lab
 				outcome = output.Alteration
 			}
 			action = strings.TrimPrefix(string(r.Category), "would ")
+		}
+		if r.Category == LabelPreserved {
+			outcome, action = output.Preserved, "preserve"
 		}
 		if r.Category == LabelSkipScope {
 			outcome, action = output.Attention, "skip"
@@ -94,11 +100,17 @@ func buildReport(command, context string, repo []RepoSettingResult, labels []Lab
 	}
 	doc.Summary = output.Count(doc.Items)
 	if mode == DryRun {
+		previewCmd := "tailor baste"
+		applyCmd := "tailor alter"
+		if command == "revert" {
+			previewCmd = "tailor revert --dry-run"
+			applyCmd = "tailor revert"
+		}
 		switch {
 		case doc.Summary.Attention > 0:
-			doc.Guidance = append(doc.Guidance, output.Guidance{Order: 1000, Kind: output.GuidanceFinal, Text: "Resolve the items that need attention, then run `tailor baste` again."})
+			doc.Guidance = append(doc.Guidance, output.Guidance{Order: 1000, Kind: output.GuidanceFinal, Text: "Resolve the items that need attention, then run `" + previewCmd + "` again."})
 		case doc.Summary.Alterations > 0:
-			doc.Guidance = append(doc.Guidance, output.Guidance{Order: 1000, Kind: output.GuidanceFinal, Text: "Review the preview, then run `tailor alter`."})
+			doc.Guidance = append(doc.Guidance, output.Guidance{Order: 1000, Kind: output.GuidanceFinal, Text: "Review the preview, then run `" + applyCmd + "`."})
 		default:
 			doc.Guidance = append(doc.Guidance, output.Guidance{Order: 1000, Kind: output.GuidanceFinal, Text: "No changes needed."})
 		}

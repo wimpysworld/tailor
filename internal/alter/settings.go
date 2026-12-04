@@ -75,6 +75,9 @@ func ProcessRepoSettings(cfg *config.Config, mode ApplyMode, target RepoTarget) 
 	results := readWarningsToResults(compareSettings(cfg.Repository, live), warnings, cfg.Repository, live)
 
 	if mode.ShouldWrite() && hasChanges(results) {
+		if err := target.snapshot.recordRepoSettings(cfg.Repository, live, results); err != nil {
+			return nil, err
+		}
 		applyResult, err := gh.ApplyRepoSettings(target.Client, target.Owner, target.Name, changedSettings(cfg.Repository, results, model.RepositorySettingFields), live)
 		if err != nil {
 			return nil, err

@@ -26,6 +26,10 @@ const wikiJournalLimit = 8 << 20
 
 // Git rev-parse reads worktree metadata without loading project helpers or changing configuration.
 func wikiGitDirectory(dir string) (string, string, error) {
+	return tailorGitDirectory(dir, "private wiki recovery storage", "wiki adoption", "wiki")
+}
+
+func tailorGitDirectory(dir, storageLabel, worktreeLabel, metadataLabel string) (string, string, error) {
 	project, err := filepath.Abs(dir)
 	if err != nil {
 		return "", "", err
@@ -34,26 +38,72 @@ func wikiGitDirectory(dir string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
+	info, err := os.Lstat(filepath.Join(project, ".git"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", "", fmt.Errorf("locating %s: %w", storageLabel, err)
+	}
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", "", fmt.Errorf("%s Git metadata path contains a symlink", metadataLabel)
+	}
+	if err == nil && info.Mode().IsRegular() {
+		if err := checkGitDirFileNoSymlink(project, metadataLabel); err != nil {
+			return "", "", err
+		}
+	}
 	out, err := readWikiGitMetadata(project, false)
 	if err != nil {
-		return "", "", fmt.Errorf("locating private wiki recovery storage: %w", err)
+		return "", "", fmt.Errorf("locating %s: %w", storageLabel, err)
 	}
 	out = strings.ReplaceAll(out, "\r\n", "\n")
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	if len(lines) != 2 {
-		return "", "", errors.New("wiki adoption requires the Git worktree root")
+		return "", "", fmt.Errorf("%s requires the Git worktree root", worktreeLabel)
 	}
 	gitPath := filepath.FromSlash(lines[0])
 	topLevel := filepath.Clean(filepath.FromSlash(lines[1]))
 	if !filepath.IsAbs(gitPath) || topLevel != project {
-		return "", "", errors.New("wiki adoption requires the Git worktree root")
+		return "", "", fmt.Errorf("%s requires the Git worktree root", worktreeLabel)
 	}
 	gitDir := filepath.Clean(gitPath)
 	clean, err := filepath.EvalSymlinks(gitDir)
 	if err != nil || clean != gitDir {
-		return "", "", errors.New("wiki Git metadata path contains a symlink")
+		return "", "", fmt.Errorf("%s Git metadata path contains a symlink", metadataLabel)
 	}
 	return gitDir, project, nil
+}
+
+func checkGitDirFileNoSymlink(project, metadataLabel string) error {
+	root, err := os.OpenRoot(project)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := openManagedInspectionFile(root, ".git")
+	if err != nil {
+		return fmt.Errorf("%s Git metadata path contains a symlink", metadataLabel)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 4096))
+	if err != nil {
+		return err
+	}
+	line := strings.TrimRight(string(data), "\r\n")
+	if !strings.HasPrefix(line, "gitdir:") {
+		return nil
+	}
+	raw := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+	if raw == "" {
+		return nil
+	}
+	if !filepath.IsAbs(raw) {
+		raw = filepath.Join(project, raw)
+	}
+	raw = filepath.Clean(raw)
+	clean, err := filepath.EvalSymlinks(raw)
+	if err != nil || clean != raw {
+		return fmt.Errorf("%s Git metadata path contains a symlink", metadataLabel)
+	}
+	return nil
 }
 
 func readWikiGitMetadata(dir string, unmerged bool) (string, error) {
@@ -101,29 +151,48 @@ func (b *wikiBoundedOutput) Write(data []byte) (int, error) {
 }
 
 func wikiStateRoot(gitDir string, create bool) (*os.Root, error) {
+	return tailorStateRoot(gitDir, "wiki-imports", "wiki recovery", create)
+}
+
+func tailorStateRoot(gitDir, subdir, label string, create bool) (*os.Root, error) {
 	root, err := os.OpenRoot(gitDir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	if err := checkParents(root, "tailor/wiki-imports/journal", "wiki recovery storage"); err != nil {
+	rel := path.Join("tailor", subdir)
+	if err := checkParents(root, filepath.Join("tailor", subdir, "entry"), label+" storage"); err != nil {
 		return nil, err
 	}
 	if create {
-		if err := root.MkdirAll("tailor/wiki-imports", 0o700); err != nil {
+		if err := root.MkdirAll(rel, 0o700); err != nil {
 			return nil, err
 		}
 	}
-	for _, name := range []string{"tailor", "tailor/wiki-imports"} {
+	var lastInfo fs.FileInfo
+	for _, name := range []string{"tailor", rel} {
 		info, err := root.Lstat(name)
 		if err != nil {
 			return nil, err
 		}
 		if !isPrivateWikiDir(info, false) {
-			return nil, fmt.Errorf("wiki recovery directory %q must be private", name)
+			return nil, fmt.Errorf("%s directory %q must be private", label, name)
 		}
+		lastInfo = info
 	}
-	return root.OpenRoot("tailor/wiki-imports")
+	stateRoot, err := root.OpenRoot(rel)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := stateRoot.Stat(".")
+	if err != nil || !isPrivateWikiDir(opened, false) || !os.SameFile(lastInfo, opened) {
+		_ = stateRoot.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s directory %q changed during open", label, rel)
+	}
+	return stateRoot, nil
 }
 
 func findWikiImport(dir, remote string) (*wikiImportPlan, error) {
@@ -501,7 +570,11 @@ func restoreWikiStoredData(root *os.Root, name string, expected wikiFileState, f
 
 // publishWikiFile is atomic for one file, not for the whole import.
 func publishWikiFile(root *os.Root, name string, data []byte, mode fs.FileMode, noClobber bool, recheck func() error, hooks managedApplyHooks) (changed bool, retErr error) {
-	if err := checkParents(root, name, "wiki publication parent"); err != nil {
+	return publishPrivateFile(root, name, data, mode, ".tailor-wiki-tmp-", "wiki publication", noClobber, recheck, hooks)
+}
+
+func publishPrivateFile(root *os.Root, name string, data []byte, mode fs.FileMode, tempPrefix, label string, noClobber bool, recheck func() error, hooks managedApplyHooks) (changed bool, retErr error) {
+	if err := checkParents(root, name, label+" parent"); err != nil {
 		return false, err
 	}
 	parent, err := root.OpenRoot(path.Dir(name))
@@ -509,7 +582,7 @@ func publishWikiFile(root *os.Root, name string, data []byte, mode fs.FileMode, 
 		return false, err
 	}
 	defer parent.Close()
-	tempName := ".tailor-wiki-tmp-" + rand.Text()
+	tempName := tempPrefix + rand.Text()
 	temp, err := parent.OpenFile(tempName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return false, err
@@ -563,10 +636,10 @@ func publishWikiFile(root *os.Root, name string, data []byte, mode fs.FileMode, 
 	}
 	current, err := root.Lstat(path.Dir(name))
 	if err != nil || !current.IsDir() || !os.SameFile(opened, current) {
-		return false, errors.New("wiki publication parent changed")
+		return false, fmt.Errorf("%s parent changed", label)
 	}
 	if info, err := parent.Lstat(path.Base(name)); err == nil && !info.Mode().IsRegular() {
-		return false, errors.New("unsafe wiki publication destination")
+		return false, fmt.Errorf("unsafe %s destination", label)
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}

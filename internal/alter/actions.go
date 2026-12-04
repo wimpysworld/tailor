@@ -214,6 +214,9 @@ func ProcessActions(cfg *config.Config, mode ApplyMode, target RepoTarget) ([]Re
 
 	coreChanged, selectedChanged, retentionChanged, approvalChanged := actionsChanges(results)
 	if mode.ShouldWrite() && (coreChanged || selectedChanged) {
+		if err := target.snapshot.recordActionsPolicy(live, results); err != nil {
+			return nil, err
+		}
 		applied, err := gh.ApplyActionsPolicy(target.Client, target.Owner, target.Name, cfg.Actions, live, coreChanged, selectedChanged)
 		if err != nil {
 			return nil, err
@@ -224,6 +227,11 @@ func ProcessActions(cfg *config.Config, mode ApplyMode, target RepoTarget) ([]Re
 		}
 	}
 	if mode.ShouldWrite() && retentionChanged {
+		if retention != nil {
+			if err := target.snapshot.recordActionsRetention(retention.Days); err != nil {
+				return nil, err
+			}
+		}
 		applied, err := gh.ApplyActionsRetention(target.Client, target.Owner, target.Name, *cfg.Actions.ArtifactAndLogRetention.Days, retention)
 		if err != nil {
 			return nil, err
@@ -234,6 +242,11 @@ func ProcessActions(cfg *config.Config, mode ApplyMode, target RepoTarget) ([]Re
 		}
 	}
 	if mode.ShouldWrite() && approvalChanged {
+		if approval != nil {
+			if err := target.snapshot.recordActionsForkApproval(approval.ApprovalPolicy); err != nil {
+				return nil, err
+			}
+		}
 		applied, err := gh.ApplyForkPRContributorApproval(target.Client, target.Owner, target.Name, *cfg.Actions.ForkPRContributorApproval.ApprovalPolicy, approval)
 		if err != nil {
 			return nil, err

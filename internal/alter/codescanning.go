@@ -12,15 +12,20 @@ func ProcessCodeScanning(cfg *config.Config, mode ApplyMode, target RepoTarget) 
 	if cfg.CodeScanning == nil || !target.HasRepo {
 		return nil, nil
 	}
+	var live *model.CodeScanningSettings
 	return processSetup(compareCodeScanning(cfg.CodeScanning, &model.CodeScanningSettings{}), mode,
 		func() ([]RepoSettingResult, error) {
-			live, err := gh.ReadCodeScanningSetup(target.Client, target.Owner, target.Name)
+			var err error
+			live, err = gh.ReadCodeScanningSetup(target.Client, target.Owner, target.Name)
 			if err != nil {
 				return nil, err
 			}
 			return compareCodeScanning(cfg.CodeScanning, live), nil
 		},
 		func(results []RepoSettingResult) error {
+			if err := target.snapshot.recordCodeScanning(live, results); err != nil {
+				return err
+			}
 			desired := changedSettings(cfg.CodeScanning, results, model.CodeScanningSettingFields)
 			return gh.ApplyCodeScanningSetup(target.Client, target.Owner, target.Name, desired)
 		})

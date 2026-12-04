@@ -197,6 +197,13 @@ func executeWithHooks(cfg *config.Config, dir string, mode ApplyMode, client *ap
 	}
 	options.stage("auth", "GitHub authentication verified", "complete")
 	target := RepoTarget{Client: client, Host: repo.Host, Owner: repo.Owner, Name: repo.Name, HasRepo: hasRepo, Stderr: stderr}
+	if mode.ShouldWrite() && hasRepo {
+		snapshot, err := initAPISnapshotRecorder(dir, repo.Host, repo.Owner, repo.Name)
+		if err != nil {
+			return partial(err)
+		}
+		target.snapshot = snapshot
+	}
 	options.stage("pages-preflight", stageLabel(mode, "Checking Pages readiness", "Updating Pages readiness"), "start")
 	pages, err := preflightPages(cfg, dir, mode, target, prepared)
 	if err != nil {

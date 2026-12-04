@@ -12,6 +12,7 @@ type RepoTarget struct {
 	Client      *api.RESTClient
 	Host        string
 	wikiEnabled bool
+	snapshot    *apiSnapshotRecorder
 	Owner       string
 	Name        string
 	HasRepo     bool

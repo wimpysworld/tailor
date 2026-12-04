@@ -18,17 +18,21 @@ func ProcessRuleset(cfg *config.Config, mode ApplyMode, target RepoTarget) ([]Re
 	if cfg.Ruleset == nil || !target.HasRepo {
 		return nil, nil
 	}
+	var live *model.RulesetSettings
 	var id int64
 	return processSetup(compareRuleset(cfg.Ruleset, nil), mode,
 		func() ([]RepoSettingResult, error) {
-			live, liveID, err := gh.ReadTailorRuleset(target.Client, target.Owner, target.Name)
+			var err error
+			live, id, err = gh.ReadTailorRuleset(target.Client, target.Owner, target.Name)
 			if err != nil {
 				return nil, err
 			}
-			id = liveID
 			return compareRuleset(cfg.Ruleset, live), nil
 		},
 		func([]RepoSettingResult) error {
+			if err := target.snapshot.recordRuleset(id, live); err != nil {
+				return err
+			}
 			return gh.ApplyRuleset(target.Client, target.Owner, target.Name, id, cfg.Ruleset)
 		})
 }

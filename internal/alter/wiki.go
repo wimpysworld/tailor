@@ -113,6 +113,9 @@ func preflightWiki(cfg *config.Config, dir string, mode ApplyMode, target RepoTa
 		if mode == DryRun {
 			return blocked(&gh.WikiReadinessError{Reason: gh.WikiDisabled, Err: errors.New("wiki is disabled; tailor alter will enable repository.has_wiki through the API, then check and import the wiki")})
 		}
+		if err := target.snapshot.recordEarlyHasWiki(); err != nil {
+			return p, err
+		}
 		if err := target.Client.Patch(fmt.Sprintf("repos/%s/%s", target.Owner, target.Name), strings.NewReader(`{"has_wiki":true}`), nil); err != nil {
 			return blocked(&gh.WikiReadinessError{Reason: gh.WikiMetadataFailed, Err: fmt.Errorf("enabling repository.has_wiki through the API: %w", err)})
 		}

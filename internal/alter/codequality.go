@@ -12,15 +12,20 @@ func ProcessCodeQuality(cfg *config.Config, mode ApplyMode, target RepoTarget) (
 	if cfg.CodeQuality == nil || !target.HasRepo {
 		return nil, nil
 	}
+	var live *model.CodeQualitySettings
 	return processSetup(compareCodeQuality(cfg.CodeQuality, &model.CodeQualitySettings{}), mode,
 		func() ([]RepoSettingResult, error) {
-			live, err := gh.ReadCodeQualitySetup(target.Client, target.Owner, target.Name)
+			var err error
+			live, err = gh.ReadCodeQualitySetup(target.Client, target.Owner, target.Name)
 			if err != nil {
 				return nil, err
 			}
 			return compareCodeQuality(cfg.CodeQuality, live), nil
 		},
 		func(results []RepoSettingResult) error {
+			if err := target.snapshot.recordCodeQuality(live, results); err != nil {
+				return err
+			}
 			desired := changedSettings(cfg.CodeQuality, results, model.CodeQualitySettingFields)
 			return gh.ApplyCodeQualitySetup(target.Client, target.Owner, target.Name, desired)
 		})
