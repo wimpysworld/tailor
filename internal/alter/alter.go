@@ -481,6 +481,9 @@ func validateConfig(cfg *config.Config) error {
 	if err := config.ValidateRepoSettings(cfg); err != nil {
 		return err
 	}
+	if err := config.ValidateRepoStringSettings(cfg); err != nil {
+		return err
+	}
 	if err := config.ValidateActions(cfg); err != nil {
 		return err
 	}

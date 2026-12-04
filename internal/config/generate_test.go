@@ -73,6 +73,7 @@ func TestDefaultConfigMatchesEmbedded(t *testing.T) {
 	testutil.AssertPtrEqual(t, got.Repository.HasDiscussions, new(false), "has_discussions")
 	testutil.AssertPtrEqual(t, got.Repository.HasProjects, new(false), "has_projects")
 	testutil.AssertPtrEqual(t, got.Repository.HasIssues, new(true), "has_issues")
+	testutil.AssertPtrEqual(t, got.Repository.PullRequestCreationPolicy, new("all"), "pull_request_creation_policy")
 	testutil.AssertPtrEqual(t, got.Repository.AllowMergeCommit, new(false), "allow_merge_commit")
 	testutil.AssertPtrEqual(t, got.Repository.AllowSquashMerge, new(true), "allow_squash_merge")
 	testutil.AssertPtrEqual(t, got.Repository.AllowRebaseMerge, new(true), "allow_rebase_merge")

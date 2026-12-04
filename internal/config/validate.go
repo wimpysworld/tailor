@@ -560,6 +560,7 @@ func ValidateRepoStringSettings(cfg *Config) error {
 		value   *string
 		allowed []string
 	}{
+		{"pull_request_creation_policy", cfg.Repository.PullRequestCreationPolicy, []string{"all", "collaborators_only"}},
 		{"squash_merge_commit_title", cfg.Repository.SquashMergeCommitTitle, []string{"PR_TITLE", "COMMIT_OR_PR_TITLE"}},
 		{"squash_merge_commit_message", cfg.Repository.SquashMergeCommitMessage, []string{"PR_BODY", "COMMIT_MESSAGES", "BLANK"}},
 		{"merge_commit_title", cfg.Repository.MergeCommitTitle, []string{"PR_TITLE", "MERGE_MESSAGE"}},

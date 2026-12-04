@@ -23,6 +23,7 @@ const fullRepoJSON = `{
 	"has_discussions": true,
 	"has_projects": false,
 	"has_issues": true,
+	"pull_request_creation_policy": "all",
 	"allow_merge_commit": false,
 	"allow_squash_merge": true,
 	"allow_rebase_merge": true,
@@ -58,6 +59,7 @@ func TestReadRepoSettings(t *testing.T) {
 		wantDisc       bool
 		wantProj       bool
 		wantIssues     bool
+		wantPRPolicy   string
 		wantMerge      bool
 		wantSquash     bool
 		wantRebase     bool
@@ -83,6 +85,7 @@ func TestReadRepoSettings(t *testing.T) {
 			wantDisc:       true,
 			wantProj:       false,
 			wantIssues:     true,
+			wantPRPolicy:   "all",
 			wantMerge:      false,
 			wantSquash:     true,
 			wantRebase:     true,
@@ -107,6 +110,7 @@ func TestReadRepoSettings(t *testing.T) {
 				"has_discussions": false,
 				"has_projects": true,
 				"has_issues": false,
+				"pull_request_creation_policy": "collaborators_only",
 				"allow_merge_commit": true,
 				"allow_squash_merge": false,
 				"allow_rebase_merge": false,
@@ -126,6 +130,7 @@ func TestReadRepoSettings(t *testing.T) {
 			wantDisc:       false,
 			wantProj:       true,
 			wantIssues:     false,
+			wantPRPolicy:   "collaborators_only",
 			wantMerge:      true,
 			wantSquash:     false,
 			wantRebase:     false,
@@ -180,6 +185,7 @@ func TestReadRepoSettings(t *testing.T) {
 			testutil.AssertPtrEqual(t, settings.CanApprovePullRequestReviews, new(tt.wantCanApprove), "can_approve_pull_request_reviews")
 
 			// string fields (always non-nil)
+			testutil.AssertPtrEqual(t, settings.PullRequestCreationPolicy, new(tt.wantPRPolicy), "pull_request_creation_policy")
 			testutil.AssertPtrEqual(t, settings.DefaultWorkflowPermissions, new(tt.wantWfPerms), "default_workflow_permissions")
 			testutil.AssertPtrEqual(t, settings.SquashMergeCommitTitle, new(tt.wantSqTitle), "squash_merge_commit_title")
 			testutil.AssertPtrEqual(t, settings.SquashMergeCommitMessage, new(tt.wantSqMsg), "squash_merge_commit_message")
@@ -248,6 +254,7 @@ func TestReadRepoSettingsIgnoresGitHubActionsEnvironment(t *testing.T) {
 	testutil.AssertPtrEqual(t, settings.DeleteBranchOnMerge, new(false), "delete_branch_on_merge")
 	testutil.AssertPtrEqual(t, settings.SquashMergeCommitMessage, new(""), "squash_merge_commit_message")
 	testutil.AssertPtrEqual(t, settings.SquashMergeCommitTitle, new(""), "squash_merge_commit_title")
+	testutil.AssertPtrEqual(t, settings.PullRequestCreationPolicy, new(""), "pull_request_creation_policy")
 }
 
 func TestReadRepoSettingsRepoAPIError(t *testing.T) {
@@ -486,9 +493,10 @@ func TestApplyRepoSettingsPatchBody(t *testing.T) {
 
 	client := testutil.NewTestClient(t, server)
 	settings := &model.RepositorySettings{
-		Description:    new("new desc"),
-		HasWiki:        new(true),
-		AllowAutoMerge: new(false),
+		Description:               new("new desc"),
+		HasWiki:                   new(true),
+		PullRequestCreationPolicy: new("collaborators_only"),
+		AllowAutoMerge:            new(false),
 	}
 
 	_, err := ApplyRepoSettings(client, "testowner", "testrepo", settings, nil)
@@ -509,6 +517,9 @@ func TestApplyRepoSettingsPatchBody(t *testing.T) {
 	}
 	if got.Body["has_wiki"] != true {
 		t.Errorf("has_wiki = %v, want true", got.Body["has_wiki"])
+	}
+	if got.Body["pull_request_creation_policy"] != "collaborators_only" {
+		t.Errorf("pull_request_creation_policy = %v, want %q", got.Body["pull_request_creation_policy"], "collaborators_only")
 	}
 	if got.Body["allow_auto_merge"] != false {
 		t.Errorf("allow_auto_merge = %v, want false", got.Body["allow_auto_merge"])
@@ -531,6 +542,17 @@ func TestApplyRepoSettingsPatchBody(t *testing.T) {
 		if _, ok := got.Body[key]; ok {
 			t.Errorf("%s should not be in PATCH body", key)
 		}
+	}
+
+	// Omitting pull_request_creation_policy leaves it out of the PATCH body.
+	serverNil, gotNil := recordingServer(t)
+	if _, err := ApplyRepoSettings(testutil.NewTestClient(t, serverNil), "testowner", "testrepo", &model.RepositorySettings{
+		HasWiki: new(true),
+	}, nil); err != nil {
+		t.Fatalf("ApplyRepoSettings() with nil pull_request_creation_policy error: %v", err)
+	}
+	if _, ok := gotNil.Body["pull_request_creation_policy"]; ok {
+		t.Error("pull_request_creation_policy should not be in PATCH body when nil")
 	}
 }
 

@@ -54,6 +54,7 @@ func TestRepositorySettingFieldsMetadata(t *testing.T) {
 		"has_discussions",
 		"has_projects",
 		"has_issues",
+		"pull_request_creation_policy",
 		"allow_merge_commit",
 		"allow_squash_merge",
 		"allow_rebase_merge",

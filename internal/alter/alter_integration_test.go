@@ -2043,6 +2043,9 @@ func allDefaultRepoSettingsYAML(t *testing.T) string {
 	if r.HasIssues != nil {
 		fmt.Fprintf(&sb, "  has_issues: %t\n", *r.HasIssues)
 	}
+	if r.PullRequestCreationPolicy != nil {
+		fmt.Fprintf(&sb, "  pull_request_creation_policy: %s\n", *r.PullRequestCreationPolicy)
+	}
 	if r.AllowMergeCommit != nil {
 		fmt.Fprintf(&sb, "  allow_merge_commit: %t\n", *r.AllowMergeCommit)
 	}
@@ -2392,6 +2395,7 @@ swatches:
 	// Repo settings fields are merged from defaults.
 	for _, field := range []string{
 		"has_issues:",
+		"pull_request_creation_policy: all",
 		"allow_squash_merge:",
 		"delete_branch_on_merge:",
 		"allow_auto_merge:",
@@ -2450,6 +2454,27 @@ swatches:
 			t.Errorf("missing same-run Actions write to %s", path)
 		}
 	}
+}
+
+func TestAlterRunMergePreservesExplicitPullRequestCreationPolicy(t *testing.T) {
+	configYAML := `license: none
+repository:
+  pull_request_creation_policy: collaborators_only
+swatches:
+  - path: .tailor.yml
+    alteration: always
+`
+	tc := setupAlterTest(t, configYAML)
+	writeOnDisk(t, tc.Dir, "LICENSE", []byte("existing"))
+
+	cfg := loadTestConfig(t, tc.Dir)
+	_ = captureAlterRun(t, cfg, tc.Dir, alter.Apply, tc.Client)
+
+	merged, err := config.Load(tc.Dir)
+	if err != nil {
+		t.Fatalf("loading merged config: %v", err)
+	}
+	testutil.AssertPtrEqual(t, merged.Repository.PullRequestCreationPolicy, new("collaborators_only"), "pull_request_creation_policy")
 }
 
 func TestAlterRunCompletesPartialSelectedActionsBeforeProcessing(t *testing.T) {
@@ -2659,6 +2684,9 @@ func TestAlterRunMergeCompleteConfigNotRewritten(t *testing.T) {
 		}
 		if defaults.Repository.HasIssues != nil {
 			fmt.Fprintf(&sb, "  has_issues: %t\n", *defaults.Repository.HasIssues)
+		}
+		if defaults.Repository.PullRequestCreationPolicy != nil {
+			fmt.Fprintf(&sb, "  pull_request_creation_policy: %s\n", *defaults.Repository.PullRequestCreationPolicy)
 		}
 		if defaults.Repository.AllowMergeCommit != nil {
 			fmt.Fprintf(&sb, "  allow_merge_commit: %t\n", *defaults.Repository.AllowMergeCommit)
