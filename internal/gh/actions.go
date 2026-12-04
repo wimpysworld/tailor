@@ -146,6 +146,23 @@ func ApplyActionsPolicy(client *api.RESTClient, owner, name string, desired, cur
 	}
 }
 
+// ActionsPolicyDisablesBeforeUpdate reports whether ApplyActionsPolicy will
+// send a pre-update disable write while Actions are currently enabled.
+func ActionsPolicyDisablesBeforeUpdate(desired, current *model.ActionsSettings, core, selected bool) bool {
+	if desired == nil || current == nil || !isTrue(current.Enabled) {
+		return false
+	}
+	coreBody, err := actionsCoreBody(desired, current)
+	if err != nil {
+		return false
+	}
+	if planActionsWriteOrder(desired, current, core, selected, coreBody) != selectedThenCore {
+		return false
+	}
+	disableBody, _ := disableActionsStep(desired, current)
+	return disableBody != nil
+}
+
 // planActionsWriteOrder picks the write ordering. Fail-closed orderings apply
 // only when both endpoint groups are written and the target policy, desired or
 // carried over from current, is "selected".
