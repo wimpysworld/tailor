@@ -594,36 +594,43 @@ func ValidateLabels(cfg *Config) error {
 	}
 	seen := make(map[string]bool, len(cfg.Labels))
 	for i, l := range cfg.Labels {
-		if l.Name == "" {
-			return fmt.Errorf("label[%d]: name must not be empty", i)
+		if err := validateLabelEntry(l, seen); err != nil {
+			return fmt.Errorf("label[%d]: %w", i, err)
 		}
-		if utf8.RuneCountInString(l.Name) > 50 {
-			return fmt.Errorf("label[%d]: name %q exceeds 50 characters", i, l.Name)
-		}
-		if containsControl(l.Name) {
-			return fmt.Errorf("label[%d]: name %q contains control characters", i, l.Name)
-		}
-		if l.Color == "" {
-			return fmt.Errorf("label[%d]: color must not be empty", i)
-		}
-		if !labelHexRegexp.MatchString(l.Color) {
-			return fmt.Errorf("label[%d]: color %q is not a valid 6-character hex colour (no # prefix)", i, l.Color)
-		}
-		if l.Description == "" {
-			return fmt.Errorf("label[%d]: description must not be empty", i)
-		}
-		if utf8.RuneCountInString(l.Description) > 100 {
-			return fmt.Errorf("label[%d]: description exceeds 100 characters", i)
-		}
-		if containsControl(l.Description) {
-			return fmt.Errorf("label[%d]: description contains control characters", i)
-		}
-		key := strings.ToLower(l.Name)
-		if seen[key] {
-			return fmt.Errorf("label[%d]: duplicate label name %q (case-insensitive)", i, l.Name)
-		}
-		seen[key] = true
 	}
+	return nil
+}
+
+func validateLabelEntry(l model.LabelEntry, seen map[string]bool) error {
+	if l.Name == "" {
+		return fmt.Errorf("name must not be empty")
+	}
+	if utf8.RuneCountInString(l.Name) > 50 {
+		return fmt.Errorf("name %q exceeds 50 characters", l.Name)
+	}
+	if containsControl(l.Name) {
+		return fmt.Errorf("name %q contains control characters", l.Name)
+	}
+	if l.Color == "" {
+		return fmt.Errorf("color must not be empty")
+	}
+	if !labelHexRegexp.MatchString(l.Color) {
+		return fmt.Errorf("color %q is not a valid 6-character hex colour (no # prefix)", l.Color)
+	}
+	if l.Description == "" {
+		return fmt.Errorf("description must not be empty")
+	}
+	if utf8.RuneCountInString(l.Description) > 100 {
+		return fmt.Errorf("description exceeds 100 characters")
+	}
+	if containsControl(l.Description) {
+		return fmt.Errorf("description contains control characters")
+	}
+	key := strings.ToLower(l.Name)
+	if seen[key] {
+		return fmt.Errorf("duplicate label name %q (case-insensitive)", l.Name)
+	}
+	seen[key] = true
 	return nil
 }
 
