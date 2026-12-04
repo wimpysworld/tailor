@@ -673,12 +673,16 @@ func TestAPISnapshotCaptureAcrossStages(t *testing.T) {
 		t.Fatalf("ImmutableReleases = %+v, want enabled=false", snap.ImmutableReleases)
 	}
 
-	// Actions: only changed core/selected fields plus retention and fork approval.
+	// Actions: changed core/selected fields plus retention, fork approval, and
+	// enabled because broadening selected actions triggers an implicit disable.
 	if snap.Actions == nil {
 		t.Fatal("Actions snapshot is nil")
 	}
-	if snap.Actions.Enabled != nil || snap.Actions.AllowedActions != nil || snap.Actions.VerifiedAllowed != nil {
+	if snap.Actions.AllowedActions != nil || snap.Actions.VerifiedAllowed != nil {
 		t.Fatalf("unchanged Actions fields captured: %+v", snap.Actions)
+	}
+	if snap.Actions.Enabled == nil || !*snap.Actions.Enabled {
+		t.Fatalf("Enabled = %v, want true (captured before implicit disable)", snap.Actions.Enabled)
 	}
 	if snap.Actions.SHAPinningRequired == nil || *snap.Actions.SHAPinningRequired {
 		t.Fatalf("SHAPinningRequired = %v, want false", snap.Actions.SHAPinningRequired)
@@ -904,6 +908,197 @@ func TestAPISnapshotPersistsBeforePartialFailure(t *testing.T) {
 		}
 		if snap.Actions == nil || snap.Actions.ArtifactAndLogRetention == nil || snap.Actions.ArtifactAndLogRetention.Days == nil || *snap.Actions.ArtifactAndLogRetention.Days != 30 {
 			t.Fatalf("Actions retention = %+v, want days=30", snap.Actions)
+		}
+	})
+}
+
+func TestAPISnapshotActionsImplicitDisable(t *testing.T) {
+	t.Run("broadening selected policy with undeclared enabled captures enabled before partial failure", func(t *testing.T) {
+		dir, _, _ := snapshotTestRepo(t)
+		ghfake.FakeRepo(t, "acme", "widget")
+
+		sawDisableBeforeFailure := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/user":
+				fmt.Fprint(w, `{"login":"octocat"}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/actions/permissions":
+				fmt.Fprint(w, `{"enabled":true,"allowed_actions":"selected","sha_pinning_required":false}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/actions/permissions/selected-actions":
+				fmt.Fprint(w, `{"github_owned_allowed":false,"verified_allowed":true,"patterns_allowed":["old/action@*"]}`)
+			case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/widget/actions/permissions":
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode PUT actions/permissions: %v", err)
+				}
+				if body["enabled"] == false {
+					snap, err := loadAPISnapshot(dir, "", "acme", "widget")
+					if err != nil {
+						t.Errorf("snapshot missing before implicit disable PUT: %v", err)
+					} else if snap.Actions != nil && snap.Actions.Enabled != nil && *snap.Actions.Enabled {
+						sawDisableBeforeFailure = true
+					}
+				}
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/widget/actions/permissions/selected-actions":
+				w.WriteHeader(http.StatusInternalServerError)
+				fmt.Fprint(w, `{"message":"boom"}`)
+			default:
+				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		cfg := &config.Config{
+			Actions: &model.ActionsSettings{
+				AllowedActions:     new("selected"),
+				SHAPinningRequired: new(true),
+				GitHubOwnedAllowed: new(true),
+				VerifiedAllowed:    new(true),
+				PatternsAllowed:    new([]string{"old/action@*"}),
+			},
+		}
+		if _, err := Execute(cfg, dir, Apply, testutil.NewTestClient(t, server), nil, Options{}); err == nil || !strings.Contains(err.Error(), "while actions are disabled") {
+			t.Fatalf("Execute err = %v, want partial failure while actions are disabled", err)
+		}
+		if !sawDisableBeforeFailure {
+			t.Fatal("snapshot did not record actions.enabled=true before implicit disable write")
+		}
+		snap, err := loadAPISnapshot(dir, "", "acme", "widget")
+		if err != nil {
+			t.Fatalf("loadAPISnapshot: %v", err)
+		}
+		if snap.Actions == nil || snap.Actions.Enabled == nil || !*snap.Actions.Enabled {
+			t.Fatalf("Actions = %+v, want enabled=true", snap.Actions)
+		}
+		if snap.Actions.SHAPinningRequired == nil || *snap.Actions.SHAPinningRequired {
+			t.Fatalf("SHAPinningRequired = %v, want false", snap.Actions.SHAPinningRequired)
+		}
+		if snap.Actions.GitHubOwnedAllowed == nil || *snap.Actions.GitHubOwnedAllowed {
+			t.Fatalf("GitHubOwnedAllowed = %v, want false", snap.Actions.GitHubOwnedAllowed)
+		}
+		if snap.Actions.AllowedActions != nil || snap.Actions.VerifiedAllowed != nil {
+			t.Fatalf("unchanged Actions fields captured: %+v", snap.Actions)
+		}
+	})
+
+	t.Run("local_only to selected transition with undeclared enabled captures enabled before partial failure", func(t *testing.T) {
+		dir, _, _ := snapshotTestRepo(t)
+		ghfake.FakeRepo(t, "acme", "widget")
+
+		sawDisable := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/user":
+				fmt.Fprint(w, `{"login":"octocat"}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/actions/permissions":
+				fmt.Fprint(w, `{"enabled":true,"allowed_actions":"local_only","sha_pinning_required":false}`)
+			case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/widget/actions/permissions":
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode PUT actions/permissions: %v", err)
+				}
+				if body["enabled"] == false {
+					sawDisable = true
+				}
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/widget/actions/permissions/selected-actions":
+				w.WriteHeader(http.StatusInternalServerError)
+				fmt.Fprint(w, `{"message":"boom"}`)
+			default:
+				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		cfg := &config.Config{
+			Actions: &model.ActionsSettings{
+				AllowedActions:     new("selected"),
+				GitHubOwnedAllowed: new(true),
+				VerifiedAllowed:    new(false),
+				PatternsAllowed:    new([]string{}),
+			},
+		}
+		if _, err := Execute(cfg, dir, Apply, testutil.NewTestClient(t, server), nil, Options{}); err == nil || !strings.Contains(err.Error(), "while actions are disabled") {
+			t.Fatalf("Execute err = %v, want partial failure while actions are disabled", err)
+		}
+		if !sawDisable {
+			t.Fatal("expected implicit disable write during local_only -> selected transition")
+		}
+		snap, err := loadAPISnapshot(dir, "", "acme", "widget")
+		if err != nil {
+			t.Fatalf("loadAPISnapshot: %v", err)
+		}
+		if snap.Actions == nil || snap.Actions.Enabled == nil || !*snap.Actions.Enabled {
+			t.Fatalf("Actions = %+v, want enabled=true", snap.Actions)
+		}
+		if snap.Actions.AllowedActions == nil || *snap.Actions.AllowedActions != "local_only" {
+			t.Fatalf("AllowedActions = %v, want local_only", snap.Actions.AllowedActions)
+		}
+	})
+
+	t.Run("narrowing selected policy with undeclared enabled does not capture enabled", func(t *testing.T) {
+		dir, _, _ := snapshotTestRepo(t)
+		ghfake.FakeRepo(t, "acme", "widget")
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/user":
+				fmt.Fprint(w, `{"login":"octocat"}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/actions/permissions":
+				fmt.Fprint(w, `{"enabled":true,"allowed_actions":"selected","sha_pinning_required":false}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/actions/permissions/selected-actions":
+				fmt.Fprint(w, `{"github_owned_allowed":true,"verified_allowed":true,"patterns_allowed":["a/*"]}`)
+			case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/widget/actions/permissions":
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode PUT actions/permissions: %v", err)
+				}
+				if body["enabled"] == false {
+					t.Errorf("unexpected implicit disable PUT: %v", body)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/widget/actions/permissions/selected-actions":
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		cfg := &config.Config{
+			Actions: &model.ActionsSettings{
+				AllowedActions:     new("selected"),
+				SHAPinningRequired: new(true),
+				GitHubOwnedAllowed: new(false),
+				VerifiedAllowed:    new(true),
+				PatternsAllowed:    new([]string{"a/*"}),
+			},
+		}
+		if _, err := Execute(cfg, dir, Apply, testutil.NewTestClient(t, server), nil, Options{}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		snap, err := loadAPISnapshot(dir, "", "acme", "widget")
+		if err != nil {
+			t.Fatalf("loadAPISnapshot: %v", err)
+		}
+		if snap.Actions == nil {
+			t.Fatal("Actions snapshot is nil")
+		}
+		if snap.Actions.Enabled != nil {
+			t.Fatalf("Enabled = %v, want nil when no implicit disable occurs", *snap.Actions.Enabled)
+		}
+		if snap.Actions.SHAPinningRequired == nil || *snap.Actions.SHAPinningRequired {
+			t.Fatalf("SHAPinningRequired = %v, want false", snap.Actions.SHAPinningRequired)
+		}
+		if snap.Actions.GitHubOwnedAllowed == nil || !*snap.Actions.GitHubOwnedAllowed {
+			t.Fatalf("GitHubOwnedAllowed = %v, want true", snap.Actions.GitHubOwnedAllowed)
 		}
 	})
 }

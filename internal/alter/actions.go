@@ -214,7 +214,7 @@ func ProcessActions(cfg *config.Config, mode ApplyMode, target RepoTarget) ([]Re
 
 	coreChanged, selectedChanged, retentionChanged, approvalChanged := actionsChanges(results)
 	if mode.ShouldWrite() && (coreChanged || selectedChanged) {
-		if err := target.snapshot.recordActionsPolicy(live, results); err != nil {
+		if err := target.snapshot.recordActionsPolicy(cfg.Actions, live, results); err != nil {
 			return nil, err
 		}
 		applied, err := gh.ApplyActionsPolicy(target.Client, target.Owner, target.Name, cfg.Actions, live, coreChanged, selectedChanged)
@@ -405,4 +405,76 @@ func actionsChanges(results []RepoSettingResult) (core, selected, retention, app
 		}
 	}
 	return core, selected, retention, approval
+}
+
+// actionsImplicitlyDisables reports whether gh.ApplyActionsPolicy will send a
+// pre-update disable write that changes live.Enabled from true to false.
+// Keep this aligned with planActionsWriteOrder and disableActionsStep in
+// internal/gh/actions.go.
+func actionsImplicitlyDisables(desired, live *model.ActionsSettings, coreChanged, selectedChanged bool) bool {
+	if desired == nil || live == nil || !coreChanged || !selectedChanged {
+		return false
+	}
+	if live.Enabled == nil || !*live.Enabled {
+		return false
+	}
+	targetsSelected := (desired.AllowedActions != nil && *desired.AllowedActions == "selected") ||
+		(desired.AllowedActions == nil && live.AllowedActions != nil && *live.AllowedActions == "selected")
+	if !targetsSelected {
+		return false
+	}
+	if live.AllowedActions != nil && *live.AllowedActions == "all" {
+		return desired.Enabled != nil && !*desired.Enabled
+	}
+	if live.AllowedActions != nil && *live.AllowedActions != "selected" {
+		return true
+	}
+	return (desired.Enabled != nil && !*desired.Enabled) || selectedPolicyBroadens(desired, live)
+}
+
+func selectedPolicyBroadens(desired, current *model.ActionsSettings) bool {
+	if desired.GitHubOwnedAllowed != nil && *desired.GitHubOwnedAllowed &&
+		current.GitHubOwnedAllowed != nil && !*current.GitHubOwnedAllowed {
+		return true
+	}
+	if desired.VerifiedAllowed != nil && *desired.VerifiedAllowed &&
+		current.VerifiedAllowed != nil && !*current.VerifiedAllowed {
+		return true
+	}
+	if desired.PatternsAllowed == nil || current.PatternsAllowed == nil {
+		return false
+	}
+
+	desiredPatterns := make(map[string]bool, len(*desired.PatternsAllowed))
+	for _, pattern := range *desired.PatternsAllowed {
+		desiredPatterns[pattern] = true
+	}
+	currentPatterns := make(map[string]bool, len(*current.PatternsAllowed))
+	for _, pattern := range *current.PatternsAllowed {
+		currentPatterns[pattern] = true
+	}
+	for pattern := range desiredPatterns {
+		if !strings.HasPrefix(pattern, "!") && !currentPatterns[pattern] {
+			return true
+		}
+	}
+	for pattern := range currentPatterns {
+		if strings.HasPrefix(pattern, "!") && !exclusionCovered(pattern, desiredPatterns) {
+			return true
+		}
+	}
+	return false
+}
+
+func exclusionCovered(current string, desired map[string]bool) bool {
+	if desired[current] {
+		return true
+	}
+	for pattern := range desired {
+		if strings.HasPrefix(pattern, "!") && strings.HasSuffix(pattern, "*") &&
+			strings.HasPrefix(strings.TrimPrefix(current, "!"), strings.TrimSuffix(strings.TrimPrefix(pattern, "!"), "*")) {
+			return true
+		}
+	}
+	return false
 }

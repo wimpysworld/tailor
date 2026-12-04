@@ -516,7 +516,7 @@ func (r *apiSnapshotRecorder) recordImmutableReleases(enabled bool) error {
 	return r.save()
 }
 
-func (r *apiSnapshotRecorder) recordActionsPolicy(live *model.ActionsSettings, results []RepoSettingResult) error {
+func (r *apiSnapshotRecorder) recordActionsPolicy(declared, live *model.ActionsSettings, results []RepoSettingResult) error {
 	if r == nil || live == nil {
 		return nil
 	}
@@ -543,6 +543,10 @@ func (r *apiSnapshotRecorder) recordActionsPolicy(live *model.ActionsSettings, r
 		case "patterns_allowed":
 			captured = captureStringSlice(&actions.PatternsAllowed, live.PatternsAllowed) || captured
 		}
+	}
+	coreChanged, selectedChanged, _, _ := actionsChanges(results)
+	if actionsImplicitlyDisables(declared, live, coreChanged, selectedChanged) {
+		captured = capturePtr(&actions.Enabled, live.Enabled) || captured
 	}
 	if !captured {
 		return nil
