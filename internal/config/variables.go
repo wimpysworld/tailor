@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/wimpysworld/tailor/internal/model"
 )
 
 const (
@@ -62,23 +64,30 @@ func ValidateVariables(cfg *Config) error {
 	}
 	seen := make(map[string]bool, len(cfg.Variables))
 	for i, entry := range cfg.Variables {
-		if !variableNameRegexp.MatchString(entry.Name) {
-			return fmt.Errorf("variable[%d]: name %q must match [A-Za-z_][A-Za-z0-9_]*", i, entry.Name)
-		}
-		key := strings.ToUpper(entry.Name)
-		if strings.HasPrefix(key, "GITHUB_") {
-			return fmt.Errorf("variable[%d]: name %q must not start with GITHUB_ (case-insensitive)", i, entry.Name)
-		}
-		if seen[key] {
-			return fmt.Errorf("variable[%d]: duplicate variable name %q (case-insensitive)", i, entry.Name)
-		}
-		seen[key] = true
-		if entry.Value == nil {
-			return fmt.Errorf("variable[%d]: value is required", i)
-		}
-		if len(*entry.Value) > maxVariableValueSize {
-			return fmt.Errorf("variable[%d]: value exceeds the maximum of %d bytes", i, maxVariableValueSize)
+		if err := validateVariableEntry(entry, seen); err != nil {
+			return fmt.Errorf("variable[%d]: %w", i, err)
 		}
 	}
+	return nil
+}
+
+func validateVariableEntry(entry model.VariableEntry, seen map[string]bool) error {
+	if !variableNameRegexp.MatchString(entry.Name) {
+		return fmt.Errorf("name %q must match [A-Za-z_][A-Za-z0-9_]*", entry.Name)
+	}
+	key := strings.ToUpper(entry.Name)
+	if strings.HasPrefix(key, "GITHUB_") {
+		return fmt.Errorf("name %q must not start with GITHUB_ (case-insensitive)", entry.Name)
+	}
+	if entry.Value == nil {
+		return fmt.Errorf("value is required")
+	}
+	if len(*entry.Value) > maxVariableValueSize {
+		return fmt.Errorf("value exceeds the maximum of %d bytes", maxVariableValueSize)
+	}
+	if seen[key] {
+		return fmt.Errorf("duplicate variable name %q (case-insensitive)", entry.Name)
+	}
+	seen[key] = true
 	return nil
 }

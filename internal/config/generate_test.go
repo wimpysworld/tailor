@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -536,4 +537,114 @@ func TestApplyLiveStateSetupRulesetLabelsAndVariables(t *testing.T) {
 	if _, err := Load(dir); err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
+}
+
+func TestApplyLiveStateVariablesValidation(t *testing.T) {
+	t.Run("omits invalid reserved nil oversized and duplicate entries", func(t *testing.T) {
+		cfg, err := DefaultConfig("MIT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := ApplyLiveState(cfg, LiveState{
+			Variables: []model.VariableEntry{
+				{Name: "1BAD-NAME", Value: new("x")},
+				{Name: "GitHub_TOKEN", Value: new("x")},
+				{Name: "APP_ENV", Value: nil},
+				{Name: "APP_ENV", Value: new("prod")},
+				{Name: "app_env", Value: new("dup")},
+				{Name: "OVERSIZED", Value: new(strings.Repeat("a", maxVariableValueSize+1))},
+			},
+		}, nil)
+
+		if len(warnings) != 5 {
+			t.Fatalf("warnings = %v (len %d), want 5", warnings, len(warnings))
+		}
+		if len(cfg.Variables) != 1 || cfg.Variables[0].Name != "APP_ENV" || cfg.Variables[0].Value == nil || *cfg.Variables[0].Value != "prod" {
+			t.Fatalf("Variables = %+v, want only APP_ENV=prod", cfg.Variables)
+		}
+		if err := ValidateVariables(cfg); err != nil {
+			t.Fatalf("ValidateVariables() error: %v", err)
+		}
+		dir := t.TempDir()
+		if err := Write(dir, cfg, "2026-04-01", "Initially fitted"); err != nil {
+			t.Fatalf("Write() error: %v", err)
+		}
+		loaded, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if len(loaded.Variables) != 1 || loaded.Variables[0].Name != "APP_ENV" || loaded.Variables[0].Value == nil || *loaded.Variables[0].Value != "prod" {
+			t.Fatalf("loaded Variables = %+v, want only APP_ENV=prod", loaded.Variables)
+		}
+	})
+
+	t.Run("sets variables to nil when no entries survive", func(t *testing.T) {
+		cfg, err := DefaultConfig("MIT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := ApplyLiveState(cfg, LiveState{
+			Variables: []model.VariableEntry{
+				{Name: "BAD-NAME", Value: new("x")},
+				{Name: "MISSING", Value: nil},
+			},
+		}, nil)
+
+		if len(warnings) != 2 {
+			t.Fatalf("warnings = %v (len %d), want 2", warnings, len(warnings))
+		}
+		if cfg.Variables != nil {
+			t.Fatalf("Variables = %#v, want nil", cfg.Variables)
+		}
+		if err := ValidateVariables(cfg); err != nil {
+			t.Fatalf("ValidateVariables() error: %v", err)
+		}
+		dir := t.TempDir()
+		if err := Write(dir, cfg, "2026-04-01", "Initially fitted"); err != nil {
+			t.Fatalf("Write() error: %v", err)
+		}
+		loaded, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.Variables != nil {
+			t.Fatalf("loaded Variables = %#v, want nil", loaded.Variables)
+		}
+	})
+
+	t.Run("caps variables at maxVariables with one warning per excess entry", func(t *testing.T) {
+		cfg, err := DefaultConfig("MIT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		liveVars := make([]model.VariableEntry, 0, maxVariables+2)
+		for i := range maxVariables + 2 {
+			liveVars = append(liveVars, model.VariableEntry{
+				Name:  fmt.Sprintf("VAR_%d", i),
+				Value: new("v"),
+			})
+		}
+		warnings := ApplyLiveState(cfg, LiveState{Variables: liveVars}, nil)
+
+		if len(warnings) != 2 {
+			t.Fatalf("warnings = %v (len %d), want 2", warnings, len(warnings))
+		}
+		if len(cfg.Variables) != maxVariables {
+			t.Fatalf("len(Variables) = %d, want %d", len(cfg.Variables), maxVariables)
+		}
+		if err := ValidateVariables(cfg); err != nil {
+			t.Fatalf("ValidateVariables() error: %v", err)
+		}
+		dir := t.TempDir()
+		if err := Write(dir, cfg, "2026-04-01", "Initially fitted"); err != nil {
+			t.Fatalf("Write() error: %v", err)
+		}
+		loaded, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if len(loaded.Variables) != maxVariables {
+			t.Fatalf("len(loaded.Variables) = %d, want %d", len(loaded.Variables), maxVariables)
+		}
+	})
 }

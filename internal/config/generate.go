@@ -113,7 +113,7 @@ func ApplyLiveState(cfg *Config, live LiveState, description *string) []string {
 	warnings = append(warnings, applyLiveCodeQuality(cfg, live.CodeQuality)...)
 	warnings = append(warnings, applyLiveRuleset(cfg, live.Ruleset)...)
 	warnings = append(warnings, applyLiveLabels(cfg, live.Labels)...)
-	applyLiveVariables(cfg, live.Variables)
+	warnings = append(warnings, applyLiveVariables(cfg, live.Variables)...)
 	return warnings
 }
 
@@ -342,18 +342,32 @@ func applyLiveLabels(cfg *Config, live []model.LabelEntry) []string {
 	return warnings
 }
 
-func applyLiveVariables(cfg *Config, live []model.VariableEntry) {
+func applyLiveVariables(cfg *Config, live []model.VariableEntry) []string {
+	cfg.Variables = nil
 	if len(live) == 0 {
-		return
+		return nil
 	}
-	vars := make([]model.VariableEntry, 0, len(live))
+	seen := make(map[string]bool, len(live))
+	valid := make([]model.VariableEntry, 0, min(len(live), maxVariables))
+	var warnings []string
 	for _, v := range live {
-		vars = append(vars, model.VariableEntry{
+		if err := validateVariableEntry(v, seen); err != nil {
+			warnings = append(warnings, fmt.Sprintf("variable %q: %v; omitted", v.Name, err))
+			continue
+		}
+		if len(valid) >= maxVariables {
+			warnings = append(warnings, fmt.Sprintf("variable %q: exceeds maximum of %d variables; omitted", v.Name, maxVariables))
+			continue
+		}
+		valid = append(valid, model.VariableEntry{
 			Name:  v.Name,
 			Value: cloneStringPtr(v.Value),
 		})
 	}
-	cfg.Variables = vars
+	if len(valid) > 0 {
+		cfg.Variables = valid
+	}
+	return warnings
 }
 
 func cloneStringPtr(p *string) *string {
