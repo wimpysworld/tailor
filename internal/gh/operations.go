@@ -37,6 +37,8 @@ const (
 	OpListRulesets
 	OpFetchRuleset
 	OpSetRuleset
+	OpResolveRulesetApp
+	OpResolveRulesetTeam
 	OpFetchImmutableReleases
 	OpSetImmutableReleases
 	OpFetchActionsRetention
@@ -207,6 +209,10 @@ func (o Operation) String() string {
 		return "fetch ruleset"
 	case OpSetRuleset:
 		return "set ruleset"
+	case OpResolveRulesetApp:
+		return "resolve ruleset app"
+	case OpResolveRulesetTeam:
+		return "resolve ruleset team"
 	default:
 		return ""
 	}
