@@ -121,7 +121,7 @@ tailor measure
 tailor fit .
 ```
 
-If `.tailor.yml` already exists, skip `fit`. By default, `tailor fit .` copies only the repository's `description` and `homepage` from GitHub, and takes all other managed settings from Tailor's embedded defaults.
+If `.tailor.yml` already exists, skip `fit`. With a GitHub remote, `tailor fit .` copies only the repository's `description` and `homepage` by default. All other managed settings come from Tailor's embedded defaults.
 
 To import live GitHub repository settings into a new `.tailor.yml` instead of starting from embedded defaults, run:
 
