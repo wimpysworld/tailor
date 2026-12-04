@@ -11,7 +11,7 @@ pkgs.buildGo126Module {
   pname = "tailor";
   inherit version;
   src = self;
-  vendorHash = "sha256-cGt8r22M0Rq+kycRbh1PsxKQTtN5qQrWDOBGVikYz9M=";
+  vendorHash = "sha256-Z8H7Ohy1f/TCfjwDuZnZ3PnXsg7kSZ3ftTePIudKvyE=";
   subPackages = [ "cmd/tailor" ];
   ldflags = [
     "-s"
