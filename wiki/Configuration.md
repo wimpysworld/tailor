@@ -1009,7 +1009,7 @@ If a destination is unsafe, move valuable content aside before you correct the p
 | `repository`, `immutable_releases`, `labels` | [Repository settings](Repository-settings) |
 | `actions`, `variables` | [GitHub Actions](GitHub-Actions) |
 | `code_scanning`, `code_quality` | [Code scanning and quality](Code-scanning-and-quality) |
-| `ruleset` | [Ruleset](Ruleset) |
+| `ruleset` | [Ruleset](Ruleset) (also documents shorthand `role`, `app`, and `team` entries in [Bypass actors](Ruleset#bypass-actors)) |
 | `pages` | [GitHub Pages](GitHub-Pages) |
 | `social` | [Social assets](#social-assets) |
 | `languages` | [Go support](#go-support) |

@@ -560,6 +560,7 @@ func ValidateRepoStringSettings(cfg *Config) error {
 		value   *string
 		allowed []string
 	}{
+		{"pull_request_creation_policy", cfg.Repository.PullRequestCreationPolicy, []string{"all", "collaborators_only"}},
 		{"squash_merge_commit_title", cfg.Repository.SquashMergeCommitTitle, []string{"PR_TITLE", "COMMIT_OR_PR_TITLE"}},
 		{"squash_merge_commit_message", cfg.Repository.SquashMergeCommitMessage, []string{"PR_BODY", "COMMIT_MESSAGES", "BLANK"}},
 		{"merge_commit_title", cfg.Repository.MergeCommitTitle, []string{"PR_TITLE", "MERGE_MESSAGE"}},
@@ -594,36 +595,43 @@ func ValidateLabels(cfg *Config) error {
 	}
 	seen := make(map[string]bool, len(cfg.Labels))
 	for i, l := range cfg.Labels {
-		if l.Name == "" {
-			return fmt.Errorf("label[%d]: name must not be empty", i)
+		if err := validateLabelEntry(l, seen); err != nil {
+			return fmt.Errorf("label[%d]: %w", i, err)
 		}
-		if utf8.RuneCountInString(l.Name) > 50 {
-			return fmt.Errorf("label[%d]: name %q exceeds 50 characters", i, l.Name)
-		}
-		if containsControl(l.Name) {
-			return fmt.Errorf("label[%d]: name %q contains control characters", i, l.Name)
-		}
-		if l.Color == "" {
-			return fmt.Errorf("label[%d]: color must not be empty", i)
-		}
-		if !labelHexRegexp.MatchString(l.Color) {
-			return fmt.Errorf("label[%d]: color %q is not a valid 6-character hex colour (no # prefix)", i, l.Color)
-		}
-		if l.Description == "" {
-			return fmt.Errorf("label[%d]: description must not be empty", i)
-		}
-		if utf8.RuneCountInString(l.Description) > 100 {
-			return fmt.Errorf("label[%d]: description exceeds 100 characters", i)
-		}
-		if containsControl(l.Description) {
-			return fmt.Errorf("label[%d]: description contains control characters", i)
-		}
-		key := strings.ToLower(l.Name)
-		if seen[key] {
-			return fmt.Errorf("label[%d]: duplicate label name %q (case-insensitive)", i, l.Name)
-		}
-		seen[key] = true
 	}
+	return nil
+}
+
+func validateLabelEntry(l model.LabelEntry, seen map[string]bool) error {
+	if l.Name == "" {
+		return fmt.Errorf("name must not be empty")
+	}
+	if utf8.RuneCountInString(l.Name) > 50 {
+		return fmt.Errorf("name %q exceeds 50 characters", l.Name)
+	}
+	if containsControl(l.Name) {
+		return fmt.Errorf("name %q contains control characters", l.Name)
+	}
+	if l.Color == "" {
+		return fmt.Errorf("color must not be empty")
+	}
+	if !labelHexRegexp.MatchString(l.Color) {
+		return fmt.Errorf("color %q is not a valid 6-character hex colour (no # prefix)", l.Color)
+	}
+	if l.Description == "" {
+		return fmt.Errorf("description must not be empty")
+	}
+	if utf8.RuneCountInString(l.Description) > 100 {
+		return fmt.Errorf("description exceeds 100 characters")
+	}
+	if containsControl(l.Description) {
+		return fmt.Errorf("description contains control characters")
+	}
+	key := strings.ToLower(l.Name)
+	if seen[key] {
+		return fmt.Errorf("duplicate label name %q (case-insensitive)", l.Name)
+	}
+	seen[key] = true
 	return nil
 }
 
@@ -674,11 +682,15 @@ func validateRulesetEnforcement(enforcement *string) error {
 	return validateEnum("ruleset.enforcement", enforcement, model.RulesetEnforcements...)
 }
 
-// validateBypassActors checks every bypass actor and rejects duplicate
-// actors, which share an actor_type and actor_id.
+// validateBypassActors checks every bypass actor and rejects static duplicate
+// actors, including shorthand role entries that match RepositoryRole actor_ids.
 func validateBypassActors(actors *[]model.RulesetBypassActor) error {
 	if actors == nil {
 		return nil
+	}
+	roleNames := make([]string, 0, len(model.RulesetRepositoryRoles))
+	for _, role := range model.RulesetRepositoryRoles {
+		roleNames = append(roleNames, role.Name)
 	}
 	seen := make(map[string]bool, len(*actors))
 	for i, actor := range *actors {
@@ -686,36 +698,100 @@ func validateBypassActors(actors *[]model.RulesetBypassActor) error {
 		if err := rejectExtra(name, actor.Extra, model.RulesetBypassActorNames); err != nil {
 			return err
 		}
-		if actor.ActorType == nil {
-			return fmt.Errorf("%s: actor_type must not be empty", name)
-		}
-		if err := validateEnum(name+".actor_type", actor.ActorType, model.RulesetActorTypes...); err != nil {
+		key, err := validateBypassActor(name, actor, roleNames)
+		if err != nil {
 			return err
-		}
-		if actor.BypassMode == nil {
-			return fmt.Errorf("%s: bypass_mode must not be empty", name)
-		}
-		if err := validateEnum(name+".bypass_mode", actor.BypassMode, model.RulesetBypassModes...); err != nil {
-			return err
-		}
-		key := *actor.ActorType
-		if *actor.ActorType == "DeployKey" {
-			if actor.ActorID != nil {
-				return fmt.Errorf("%s: actor_id must be absent for a DeployKey actor", name)
-			}
-			if *actor.BypassMode == "pull_request" {
-				return fmt.Errorf("%s: bypass_mode %q is not valid for a DeployKey actor", name, *actor.BypassMode)
-			}
-		} else {
-			if actor.ActorID == nil {
-				return fmt.Errorf("%s: actor_id is required for a %s actor", name, *actor.ActorType)
-			}
-			key = fmt.Sprintf("%s:%d", *actor.ActorType, *actor.ActorID)
 		}
 		if seen[key] {
 			return fmt.Errorf("%s: duplicate bypass actor %s", name, key)
 		}
 		seen[key] = true
+	}
+	return nil
+}
+
+func validateBypassActor(name string, actor model.RulesetBypassActor, roleNames []string) (string, error) {
+	shorthands := 0
+	if actor.Role != nil {
+		shorthands++
+	}
+	if actor.App != nil {
+		shorthands++
+	}
+	if actor.Team != nil {
+		shorthands++
+	}
+	if shorthands > 1 {
+		return "", fmt.Errorf("%s: role, app, and team are mutually exclusive", name)
+	}
+	if shorthands == 1 && (actor.ActorType != nil || actor.ActorID != nil) {
+		return "", fmt.Errorf("%s: role, app, and team cannot be combined with actor_type or actor_id", name)
+	}
+	if shorthands == 0 && actor.ActorType == nil {
+		if actor.ActorID != nil {
+			return "", fmt.Errorf("%s: actor_type must not be empty", name)
+		}
+		return "", fmt.Errorf("%s: must specify one of actor_type, role, app, or team", name)
+	}
+	if actor.BypassMode == nil {
+		return "", fmt.Errorf("%s: bypass_mode must not be empty", name)
+	}
+	if err := validateEnum(name+".bypass_mode", actor.BypassMode, model.RulesetBypassModes...); err != nil {
+		return "", err
+	}
+
+	switch {
+	case actor.Role != nil:
+		if err := validateEnum(name+".role", actor.Role, roleNames...); err != nil {
+			return "", err
+		}
+		roleID, _ := model.RulesetRepositoryRoleID(*actor.Role)
+		return fmt.Sprintf("RepositoryRole:%d", roleID), nil
+	case actor.App != nil:
+		if err := validateBypassActorSlug(name+".app", *actor.App); err != nil {
+			return "", err
+		}
+		return "app:" + *actor.App, nil
+	case actor.Team != nil:
+		if err := validateBypassActorSlug(name+".team", *actor.Team); err != nil {
+			return "", err
+		}
+		return "team:" + *actor.Team, nil
+	default:
+		if err := validateEnum(name+".actor_type", actor.ActorType, model.RulesetActorTypes...); err != nil {
+			return "", err
+		}
+		if *actor.ActorType == "DeployKey" {
+			if actor.ActorID != nil {
+				return "", fmt.Errorf("%s: actor_id must be absent for a DeployKey actor", name)
+			}
+			if *actor.BypassMode == "pull_request" {
+				return "", fmt.Errorf("%s: bypass_mode %q is not valid for a DeployKey actor", name, *actor.BypassMode)
+			}
+			return *actor.ActorType, nil
+		}
+		if actor.ActorID == nil {
+			return "", fmt.Errorf("%s: actor_id is required for a %s actor", name, *actor.ActorType)
+		}
+		return fmt.Sprintf("%s:%d", *actor.ActorType, *actor.ActorID), nil
+	}
+}
+
+func validateBypassActorSlug(field, slug string) error {
+	if slug == "" {
+		return fmt.Errorf("%s must not be empty", field)
+	}
+	if slug == "." || slug == ".." {
+		return fmt.Errorf("%s %q must not be a dot segment", field, slug)
+	}
+	if containsControl(slug) {
+		return fmt.Errorf("%s %q contains control characters", field, slug)
+	}
+	if strings.ContainsFunc(slug, unicode.IsSpace) {
+		return fmt.Errorf("%s %q must not contain whitespace", field, slug)
+	}
+	if strings.ContainsAny(slug, `/\?#%`) {
+		return fmt.Errorf("%s %q must not contain path or URL delimiters", field, slug)
 	}
 	return nil
 }

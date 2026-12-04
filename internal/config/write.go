@@ -289,6 +289,18 @@ func (w *rulesetWriter) bypassActors(actors []model.RulesetBypassActor) {
 			w.scalar(4, prefix, "actor_type", *actor.ActorType)
 			prefix = "  "
 		}
+		if actor.Role != nil {
+			w.scalar(4, prefix, "role", *actor.Role)
+			prefix = "  "
+		}
+		if actor.App != nil {
+			w.scalar(4, prefix, "app", *actor.App)
+			prefix = "  "
+		}
+		if actor.Team != nil {
+			w.scalar(4, prefix, "team", *actor.Team)
+			prefix = "  "
+		}
 		if actor.BypassMode != nil {
 			w.scalar(4, prefix, "bypass_mode", *actor.BypassMode)
 		}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/wimpysworld/tailor/internal/config"
 	"github.com/wimpysworld/tailor/internal/gh"
 	"github.com/wimpysworld/tailor/internal/ghfake"
+	"github.com/wimpysworld/tailor/internal/model"
 	"github.com/wimpysworld/tailor/internal/output"
 	"github.com/wimpysworld/tailor/internal/swatch"
 	"github.com/wimpysworld/tailor/internal/testutil"
@@ -64,6 +66,7 @@ func TestFitNewDirectoryDefaultConfig(t *testing.T) {
 		"has_discussions:",
 		"has_projects:",
 		"has_issues:",
+		"pull_request_creation_policy: all",
 		"allow_merge_commit:",
 		"allow_squash_merge:",
 		"allow_rebase_merge:",
@@ -1079,5 +1082,497 @@ func TestRunRevertCLI(t *testing.T) {
 		if !strings.Contains(revOut.String(), "set:                                 immutable_releases.enabled = false") {
 			t.Errorf("revert stdout = %q", revOut.String())
 		}
+	})
+}
+
+func fakeImportAPI(t *testing.T, overrides map[string]http.HandlerFunc) {
+	t.Helper()
+	ghfake.FakeAuth(t, "gho_test")
+	ghfake.FakeRepo(t, "octocat", "my-project")
+
+	defaults := map[string]http.HandlerFunc{
+		"/user": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"login":"octocat"}`)
+		},
+		"/repos/octocat/my-project": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{
+				"private": false,
+				"description": "Live repo description",
+				"homepage": "https://example.com",
+				"has_wiki": false,
+				"has_discussions": true,
+				"has_projects": true,
+				"has_issues": true,
+				"pull_request_creation_policy": "collaborators_only",
+				"allow_merge_commit": true,
+				"allow_squash_merge": true,
+				"allow_rebase_merge": false,
+				"squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+				"squash_merge_commit_message": "COMMIT_MESSAGES",
+				"merge_commit_title": "MERGE_MESSAGE",
+				"merge_commit_message": "PR_TITLE",
+				"delete_branch_on_merge": false,
+				"allow_update_branch": false,
+				"allow_auto_merge": false,
+				"web_commit_signoff_required": true,
+				"topics": ["go", "cli"],
+				"permissions": {"admin": true},
+				"security_and_analysis": {
+					"secret_scanning": {"status": "enabled"},
+					"secret_scanning_push_protection": {"status": "disabled"},
+					"secret_scanning_non_provider_patterns": {"status": "disabled"}
+				}
+			}`)
+		},
+		"/repos/octocat/my-project/actions/permissions/workflow": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"default_workflow_permissions":"write","can_approve_pull_request_reviews":true}`)
+		},
+		"/repos/octocat/my-project/private-vulnerability-reporting": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"enabled":false}`)
+		},
+		"/repos/octocat/my-project/vulnerability-alerts": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"message":"Not Found"}`)
+		},
+		"/repos/octocat/my-project/automated-security-fixes": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"enabled":false}`)
+		},
+		"/repos/octocat/my-project/immutable-releases": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"enabled":true,"enforced_by_owner":false}`)
+		},
+		"/repos/octocat/my-project/actions/permissions": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"enabled":true,"allowed_actions":"selected","sha_pinning_required":true}`)
+		},
+		"/repos/octocat/my-project/actions/permissions/selected-actions": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":["actions/*"]}`)
+		},
+		"/repos/octocat/my-project/actions/permissions/artifact-and-log-retention": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"days":30,"maximum_allowed_days":90}`)
+		},
+		"/repos/octocat/my-project/actions/permissions/fork-pr-contributor-approval": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"approval_policy":"first_time_contributors"}`)
+		},
+		"/repos/octocat/my-project/code-scanning/default-setup": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"state":"configured","query_suite":"extended","threat_model":"remote","languages":["go","actions"]}`)
+		},
+		"/repos/octocat/my-project/code-quality/setup": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"state":"configured","languages":["go"]}`)
+		},
+		"/repos/octocat/my-project/rulesets": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `[{"id":42,"name":"Tailor","target":"branch","source_type":"Repository"}]`)
+		},
+		"/repos/octocat/my-project/rulesets/42": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{
+				"enforcement": "active",
+				"bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
+				"conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": ["refs/heads/release/*"]}},
+				"rules": [
+					{"type": "deletion"},
+					{"type": "non_fast_forward"},
+					{"type": "pull_request", "parameters": {
+						"required_approving_review_count": 1,
+						"dismiss_stale_reviews_on_push": true,
+						"require_code_owner_review": false,
+						"require_last_push_approval": false,
+						"required_review_thread_resolution": true,
+						"require_extra_approval_for_unattributed_changes": false,
+						"allowed_merge_methods": ["squash", "merge"]
+					}},
+					{"type": "required_status_checks", "parameters": {
+						"strict_required_status_checks_policy": true,
+						"do_not_enforce_on_create": false,
+						"required_status_checks": [{"context": "build", "integration_id": 15368}]
+					}}
+				]
+			}`)
+		},
+		"/repos/octocat/my-project/labels": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `[{"name":"custom","color":"112233","description":"Custom live label"}]`)
+		},
+		"/repos/octocat/my-project/actions/variables": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"total_count":1,"variables":[{"name":"DEPLOY_REGION","value":"eu-west-2"}]}`)
+		},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if handler, ok := overrides[r.URL.Path]; ok {
+			handler(w, r)
+			return
+		}
+		if handler, ok := defaults[r.URL.Path]; ok {
+			handler(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, `{"message":"Not Found"}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	restore := gh.SetNewRESTClientFunc(func(string) (*api.RESTClient, error) {
+		return testutil.NewTestClient(t, srv), nil
+	})
+	t.Cleanup(restore)
+}
+
+func TestFitImportEndToEndRoundTrip(t *testing.T) {
+	fakeImportAPI(t, nil)
+
+	dir := t.TempDir()
+	var stdout, stderr strings.Builder
+	if code := run([]string{"fit", dir, "--import", "--license=none"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("fit --import = %d, stderr: %s", code, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected warnings on stderr:\n%s", stderr.String())
+	}
+
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatalf("config.Load() error: %v", err)
+	}
+	testutil.AssertPtrEqual(t, cfg.Repository.Description, new("Live repo description"), "description")
+	testutil.AssertPtrEqual(t, cfg.Repository.Homepage, new("https://example.com"), "homepage")
+	if cfg.InferredHomepage != "https://example.com" || cfg.HomepageDeclared() {
+		t.Fatalf("InferredHomepage = %q, HomepageDeclared = %v", cfg.InferredHomepage, cfg.HomepageDeclared())
+	}
+	testutil.AssertPtrEqual(t, cfg.Repository.PullRequestCreationPolicy, new("collaborators_only"), "pull_request_creation_policy")
+	testutil.AssertPtrEqual(t, cfg.Repository.AllowMergeCommit, new(true), "allow_merge_commit")
+	testutil.AssertPtrEqual(t, cfg.Repository.MergeCommitTitle, new("MERGE_MESSAGE"), "merge_commit_title")
+	testutil.AssertPtrEqual(t, cfg.Repository.DefaultWorkflowPermissions, new("write"), "default_workflow_permissions")
+	testutil.AssertPtrEqual(t, cfg.ImmutableReleases.Enabled, new(true), "immutable_releases.enabled")
+	testutil.AssertPtrEqual(t, cfg.Actions.AllowedActions, new("selected"), "actions.allowed_actions")
+	testutil.AssertPtrEqual(t, cfg.Actions.ArtifactAndLogRetention.Days, new(30), "actions.artifact_and_log_retention.days")
+	testutil.AssertPtrEqual(t, cfg.Actions.ForkPRContributorApproval.ApprovalPolicy, new("first_time_contributors"), "actions.fork_pr_contributor_approval")
+	testutil.AssertPtrEqual(t, cfg.CodeScanning.QuerySuite, new("extended"), "code_scanning.query_suite")
+	if cfg.CodeScanning.Languages == nil || len(*cfg.CodeScanning.Languages) != 0 {
+		t.Fatalf("code_scanning.languages = %v, want empty slice", cfg.CodeScanning.Languages)
+	}
+	testutil.AssertPtrEqual(t, cfg.CodeQuality.State, new("configured"), "code_quality.state")
+	if cfg.CodeQuality.Languages == nil || len(*cfg.CodeQuality.Languages) != 0 {
+		t.Fatalf("code_quality.languages = %v, want empty slice", cfg.CodeQuality.Languages)
+	}
+	if cfg.Ruleset == nil || cfg.Ruleset.Rules == nil || cfg.Ruleset.Rules.PullRequest == nil {
+		t.Fatalf("ruleset not imported: %+v", cfg.Ruleset)
+	}
+	wantLabels := []model.LabelEntry{{Name: "custom", Color: "112233", Description: "Custom live label"}}
+	if !reflect.DeepEqual(cfg.Labels, wantLabels) {
+		t.Fatalf("Labels = %+v, want %+v", cfg.Labels, wantLabels)
+	}
+	wantVars := []model.VariableEntry{{Name: "DEPLOY_REGION", Value: new("eu-west-2")}}
+	if !reflect.DeepEqual(cfg.Variables, wantVars) {
+		t.Fatalf("Variables = %+v, want %+v", cfg.Variables, wantVars)
+	}
+
+	// Immediate baste round-trip must succeed with no planned remote changes.
+	t.Chdir(dir)
+	var basteOut, basteErr strings.Builder
+	if code := run([]string{"baste", "--format=plain"}, &basteOut, &basteErr); code != 0 {
+		t.Fatalf("baste = %d, stderr: %s", code, basteErr.String())
+	}
+	for line := range strings.Lines(basteOut.String()) {
+		trimmed := strings.TrimSpace(line)
+		for _, unexpected := range []string{"would set:", "would create:", "would skip"} {
+			if strings.Contains(trimmed, unexpected) {
+				t.Errorf("baste reported unexpected remote change %q:\n%s", unexpected, basteOut.String())
+			}
+		}
+		if strings.HasPrefix(trimmed, "would update:") && !strings.HasSuffix(trimmed, ".tailor.yml") {
+			t.Errorf("baste reported unexpected remote update %q:\n%s", trimmed, basteOut.String())
+		}
+	}
+}
+
+func TestFitImportPartialAccessAndUnimportableValues(t *testing.T) {
+	fakeImportAPI(t, map[string]http.HandlerFunc{
+		"/repos/octocat/my-project": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{
+				"private": false,
+				"description": "Live desc",
+				"homepage": "https://example.com",
+				"has_wiki": false,
+				"allow_merge_commit": false,
+				"allow_squash_merge": true,
+				"allow_rebase_merge": true,
+				"squash_merge_commit_title": "PR_TITLE",
+				"squash_merge_commit_message": "PR_BODY",
+				"merge_commit_title": "",
+				"merge_commit_message": "",
+				"topics": [],
+				"permissions": {"admin": false}
+			}`)
+		},
+		"/repos/octocat/my-project/vulnerability-alerts": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		},
+		"/repos/octocat/my-project/immutable-releases": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"Resource not accessible"}`)
+		},
+		"/repos/octocat/my-project/actions/permissions/selected-actions": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"Resource not accessible"}`)
+		},
+		"/repos/octocat/my-project/actions/permissions/artifact-and-log-retention": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"days":400,"maximum_allowed_days":400}`)
+		},
+		"/repos/octocat/my-project/code-quality/setup": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"message":"Not Found"}`)
+		},
+		"/repos/octocat/my-project/rulesets/42": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"enforcement":"evaluate","bypass_actors":[],"conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},"rules":[]}`)
+		},
+		"/repos/octocat/my-project/labels": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `[{"name":"valid","color":"112233","description":"Valid"},{"name":"empty-desc","color":"445566","description":""}]`)
+		},
+		"/repos/octocat/my-project/actions/variables": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"total_count":0,"variables":[]}`)
+		},
+	})
+
+	dir := t.TempDir()
+	var stdout, stderr strings.Builder
+	if code := run([]string{"fit", dir, "--import", "--description=Flag override"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("fit --import = %d, stderr: %s", code, stderr.String())
+	}
+
+	// 7 warnings: security_and_analysis, immutable_releases, selected-actions,
+	// retention days 400, code_quality 404, evaluate ruleset, empty-desc label.
+	warningLines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+	if len(warningLines) != 7 {
+		t.Fatalf("stderr warning count = %d, want 7:\n%s", len(warningLines), stderr.String())
+	}
+	for _, line := range warningLines {
+		if !strings.HasPrefix(line, "warning: ") {
+			t.Errorf("stderr line missing warning prefix: %q", line)
+		}
+	}
+
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatalf("config.Load() error: %v", err)
+	}
+	testutil.AssertPtrEqual(t, cfg.Repository.Description, new("Flag override"), "description")
+	if cfg.InferredHomepage != "https://example.com" || cfg.HomepageDeclared() {
+		t.Fatalf("InferredHomepage = %q, HomepageDeclared = %v", cfg.InferredHomepage, cfg.HomepageDeclared())
+	}
+	if cfg.Repository.PullRequestCreationPolicy != nil || cfg.Repository.MergeCommitTitle != nil || cfg.Repository.MergeCommitMessage != nil {
+		t.Fatalf("empty repository enums not omitted: %+v", cfg.Repository)
+	}
+	if cfg.Repository.SecretScanning != nil || cfg.ImmutableReleases != nil ||
+		cfg.CodeQuality != nil || cfg.Ruleset != nil || cfg.Variables != nil {
+		t.Fatalf("blocked or empty sections fell back to defaults: %+v", cfg)
+	}
+	if cfg.Actions == nil || cfg.Actions.AllowedActions != nil || cfg.Actions.ArtifactAndLogRetention != nil {
+		t.Fatalf("cfg.Actions = %+v, want AllowedActions and Retention nil with remaining fields preserved", cfg.Actions)
+	}
+	testutil.AssertPtrEqual(t, cfg.Actions.Enabled, new(true), "actions.enabled")
+	testutil.AssertPtrEqual(t, cfg.Actions.ForkPRContributorApproval.ApprovalPolicy, new("first_time_contributors"), "actions.fork_pr_contributor_approval")
+	wantLabels := []model.LabelEntry{{Name: "valid", Color: "112233", Description: "Valid"}}
+	if !reflect.DeepEqual(cfg.Labels, wantLabels) {
+		t.Fatalf("Labels = %+v, want %+v", cfg.Labels, wantLabels)
+	}
+}
+
+func TestFitImportAllActionsBlockedOmitsSection(t *testing.T) {
+	forbidden := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"Resource not accessible"}`)
+	}
+	fakeImportAPI(t, map[string]http.HandlerFunc{
+		"/repos/octocat/my-project/actions/permissions":                              forbidden,
+		"/repos/octocat/my-project/actions/permissions/artifact-and-log-retention":   forbidden,
+		"/repos/octocat/my-project/actions/permissions/fork-pr-contributor-approval": forbidden,
+	})
+
+	dir := t.TempDir()
+	var stdout, stderr strings.Builder
+	if code := run([]string{"fit", dir, "--import"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("fit --import = %d, stderr: %s", code, stderr.String())
+	}
+	if count := strings.Count(stderr.String(), "warning: "); count != 3 {
+		t.Fatalf("warning count = %d, want 3:\n%s", count, stderr.String())
+	}
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatalf("config.Load() error: %v", err)
+	}
+	if cfg.Actions != nil {
+		t.Fatalf("cfg.Actions = %+v, want nil when all Actions sub-reads are blocked", cfg.Actions)
+	}
+}
+
+func TestFitImportOmittedSections(t *testing.T) {
+	tests := []struct {
+		name        string
+		endpoint    string
+		handler     http.HandlerFunc
+		wantWarning string
+		checkOmit   func(*testing.T, *config.Config)
+	}{
+		{
+			name:     "variables 403 insufficient scope",
+			endpoint: "/repos/octocat/my-project/actions/variables",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"message":"Resource not accessible"}`)
+			},
+			wantWarning: "fetch variables: insufficient scope",
+			checkOmit: func(t *testing.T, cfg *config.Config) {
+				t.Helper()
+				if cfg.Variables != nil {
+					t.Fatalf("cfg.Variables = %+v, want nil when variables read is scope-blocked", cfg.Variables)
+				}
+			},
+		},
+		{
+			name:     "variables 404 insufficient scope",
+			endpoint: "/repos/octocat/my-project/actions/variables",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprint(w, `{"message":"Not Found"}`)
+			},
+			wantWarning: "fetch variables: insufficient scope",
+			checkOmit: func(t *testing.T, cfg *config.Config) {
+				t.Helper()
+				if cfg.Variables != nil {
+					t.Fatalf("cfg.Variables = %+v, want nil when variables read returns 404", cfg.Variables)
+				}
+			},
+		},
+		{
+			name:     "absent Tailor ruleset",
+			endpoint: "/repos/octocat/my-project/rulesets",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `[]`)
+			},
+			wantWarning: "ruleset: no Tailor ruleset found, omitted",
+			checkOmit: func(t *testing.T, cfg *config.Config) {
+				t.Helper()
+				if cfg.Ruleset != nil {
+					t.Fatalf("cfg.Ruleset = %+v, want nil when Tailor ruleset is absent", cfg.Ruleset)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeImportAPI(t, map[string]http.HandlerFunc{tt.endpoint: tt.handler})
+
+			dir := t.TempDir()
+			var stdout, stderr strings.Builder
+			if code := run([]string{"fit", dir, "--import"}, &stdout, &stderr); code != 0 {
+				t.Fatalf("fit --import = %d, stderr: %s", code, stderr.String())
+			}
+			warningLines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+			if len(warningLines) != 1 || !strings.HasPrefix(warningLines[0], "warning: ") || !strings.Contains(warningLines[0], tt.wantWarning) {
+				t.Fatalf("stderr = %q, want one warning containing %q", stderr.String(), tt.wantWarning)
+			}
+			cfg, err := config.Load(dir)
+			if err != nil {
+				t.Fatalf("config.Load() error: %v", err)
+			}
+			tt.checkOmit(t, cfg)
+		})
+	}
+}
+
+func TestFitImportHardErrorsDoNotWriteConfig(t *testing.T) {
+	tests := []struct {
+		name     string
+		endpoint string
+		handler  http.HandlerFunc
+	}{
+		{
+			name:     "429 rate limit",
+			endpoint: "/repos/octocat/my-project/labels",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusTooManyRequests)
+				fmt.Fprint(w, `{"message":"Too Many Requests"}`)
+			},
+		},
+		{
+			name:     "403 rate limit",
+			endpoint: "/repos/octocat/my-project/actions/variables",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
+			},
+		},
+		{
+			name:     "500 server error",
+			endpoint: "/repos/octocat/my-project/code-scanning/default-setup",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				fmt.Fprint(w, `{"message":"Internal Server Error"}`)
+			},
+		},
+		{
+			name:     "network error",
+			endpoint: "/repos/octocat/my-project/labels",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				if hj, ok := w.(http.Hijacker); ok {
+					conn, _, err := hj.Hijack()
+					if err == nil {
+						_ = conn.Close()
+					}
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeImportAPI(t, map[string]http.HandlerFunc{tt.endpoint: tt.handler})
+			dir := t.TempDir()
+			var stdout, stderr strings.Builder
+			if code := run([]string{"fit", dir, "--import"}, &stdout, &stderr); code == 0 {
+				t.Fatalf("fit --import succeeded, want hard error for %s", tt.name)
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".tailor.yml")); !os.IsNotExist(err) {
+				t.Fatalf(".tailor.yml was written despite hard error (%s): %v", tt.name, err)
+			}
+		})
+	}
+}
+
+func TestFitImportInvalidTargets(t *testing.T) {
+	t.Run("no GitHub remote", func(t *testing.T) {
+		fakeNoRepoAuth(t)
+		dir := t.TempDir()
+		var stdout, stderr strings.Builder
+		if code := run([]string{"fit", dir, "--import"}, &stdout, &stderr); code == 0 {
+			t.Fatal("fit --import succeeded without GitHub remote")
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".tailor.yml")); !os.IsNotExist(err) {
+			t.Fatalf(".tailor.yml was written without GitHub remote: %v", err)
+		}
+	})
+
+	t.Run("non-existent path", func(t *testing.T) {
+		fakeNoRepoAuth(t)
+		dir := filepath.Join(t.TempDir(), "does-not-exist")
+		var stdout, stderr strings.Builder
+		if code := run([]string{"fit", dir, "--import"}, &stdout, &stderr); code == 0 {
+			t.Fatal("fit --import succeeded for non-existent path")
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("directory was created for non-existent path: %v", err)
+		}
+	})
+
+	t.Run("existing .tailor.yml", func(t *testing.T) {
+		fakeImportAPI(t, nil)
+		dir := t.TempDir()
+		const original = "license: MIT\nswatches: []\n"
+		testutil.WriteConfig(t, dir, original)
+		var stdout, stderr strings.Builder
+		if code := run([]string{"fit", dir, "--import"}, &stdout, &stderr); code == 0 {
+			t.Fatal("fit --import overwrote existing .tailor.yml")
+		}
+		requireFileContent(t, filepath.Join(dir, ".tailor.yml"), original)
 	})
 }

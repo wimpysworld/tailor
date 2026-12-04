@@ -24,6 +24,7 @@ type RulesetStub struct {
 	LastBody    map[string]any
 	ListQuery   string
 	ReadQuery   string
+	Fallback    http.HandlerFunc
 }
 
 // NewRulesetStub defaults to 200 for reads and PUT, 201 for POST, and 404 for unknown routes.
@@ -64,6 +65,10 @@ func (s *RulesetStub) Server(t *testing.T) *httptest.Server {
 			w.WriteHeader(status)
 			fmt.Fprint(w, `{"id":42}`)
 		default:
+			if s.Fallback != nil {
+				s.Fallback(w, r)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))

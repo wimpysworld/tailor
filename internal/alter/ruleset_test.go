@@ -2,6 +2,7 @@ package alter_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -777,6 +778,197 @@ func TestAlterRunRulesetPartialSectionStopsBeforeWrite(t *testing.T) {
 				if call.Method != http.MethodGet {
 					t.Errorf("partial ruleset reached a write: %s %s", call.Method, call.Path)
 				}
+			}
+		})
+	}
+}
+
+func TestProcessRulesetShorthandCompareAndApply(t *testing.T) {
+	shorthandActors := func() []model.RulesetBypassActor {
+		return []model.RulesetBypassActor{
+			{Role: new("admin"), BypassMode: new("always")},
+			{App: new("dependabot"), BypassMode: new("pull_request")},
+			{Team: new("core-maintainers"), BypassMode: new("exempt")},
+		}
+	}
+	lookupHandler := func(lookups *[]string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			*lookups = append(*lookups, r.Method+" "+r.URL.Path)
+			switch r.URL.Path {
+			case "/apps/dependabot":
+				fmt.Fprint(w, `{"id":29110}`)
+			case "/orgs/acme/teams/core-maintainers":
+				fmt.Fprint(w, `{"id":77}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}
+	}
+
+	t.Run("shorthands match live numeric actors without diffs", func(t *testing.T) {
+		var lookups []string
+		stub := defaultRulesetStub()
+		stub.ReadBody = strings.Replace(liveTailorRulesetJSON,
+			`"bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]`,
+			`"bypass_actors":[{"actor_id":77,"actor_type":"Team","bypass_mode":"exempt"},{"actor_id":29110,"actor_type":"Integration","bypass_mode":"pull_request"},{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}]`,
+			1)
+		stub.Fallback = lookupHandler(&lookups)
+
+		cfg := defaultRulesetConfig(t)
+		actors := shorthandActors()
+		cfg.Ruleset.BypassActors = &actors
+		before := shorthandActors()
+
+		results, err := alter.ProcessRuleset(cfg, alter.Apply, repoTarget(testutil.NewTestClient(t, stub.Server(t)), "acme", "widget", true))
+		if err != nil {
+			t.Fatalf("ProcessRuleset() error: %v", err)
+		}
+		want := append([]string(nil), defaultRulesetNoChange...)
+		want[1] = "ruleset.bypass_actors no change RepositoryRole 5 (always), Integration 29110 (pull_request), Team 77 (exempt) "
+		assertResults(t, results, want)
+		if len(stub.Writes) != 0 {
+			t.Fatalf("writes = %v, want none", stub.Writes)
+		}
+		if !reflect.DeepEqual(*cfg.Ruleset.BypassActors, before) {
+			t.Errorf("cfg.Ruleset.BypassActors was mutated: got %#v, want %#v", *cfg.Ruleset.BypassActors, before)
+		}
+		if strings.Join(lookups, ",") != "GET /apps/dependabot,GET /orgs/acme/teams/core-maintainers" {
+			t.Errorf("lookups = %v", lookups)
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		listBody  string
+		wantWrite string
+	}{
+		{name: "create sends resolved numeric actors", listBody: `[]`, wantWrite: "POST /repos/acme/widget/rulesets"},
+		{name: "update sends resolved numeric actors", wantWrite: "PUT /repos/acme/widget/rulesets/42"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lookups []string
+			stub := defaultRulesetStub()
+			if tc.listBody != "" {
+				stub.ListBody = tc.listBody
+			}
+			stub.Fallback = lookupHandler(&lookups)
+
+			cfg := defaultRulesetConfig(t)
+			actors := shorthandActors()
+			cfg.Ruleset.BypassActors = &actors
+			before := shorthandActors()
+
+			if _, err := alter.ProcessRuleset(cfg, alter.Apply, repoTarget(testutil.NewTestClient(t, stub.Server(t)), "acme", "widget", true)); err != nil {
+				t.Fatalf("ProcessRuleset() error: %v", err)
+			}
+			if strings.Join(stub.Writes, ",") != tc.wantWrite {
+				t.Fatalf("writes = %v, want %q", stub.Writes, tc.wantWrite)
+			}
+			gotActors, _ := json.Marshal(stub.LastBody["bypass_actors"])
+			wantActors := `[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"},` +
+				`{"actor_id":29110,"actor_type":"Integration","bypass_mode":"pull_request"},` +
+				`{"actor_id":77,"actor_type":"Team","bypass_mode":"exempt"}]`
+			if string(gotActors) != wantActors {
+				t.Errorf("bypass_actors payload =\n%s\nwant:\n%s", gotActors, wantActors)
+			}
+			if !reflect.DeepEqual(*cfg.Ruleset.BypassActors, before) {
+				t.Errorf("cfg.Ruleset.BypassActors was mutated: got %#v, want %#v", *cfg.Ruleset.BypassActors, before)
+			}
+		})
+	}
+}
+
+func TestProcessRulesetShorthandDuplicateRejectedBeforeWrite(t *testing.T) {
+	stub := defaultRulesetStub()
+	stub.Fallback = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apps/dependabot" {
+			fmt.Fprint(w, `{"id":29110}`)
+			return
+		}
+		http.NotFound(w, r)
+	}
+	cfg := defaultRulesetConfig(t)
+	cfg.Ruleset.BypassActors = &[]model.RulesetBypassActor{
+		{ActorID: new(29110), ActorType: new("Integration"), BypassMode: new("always")},
+		{App: new("dependabot"), BypassMode: new("pull_request")},
+	}
+	_, err := alter.ProcessRuleset(cfg, alter.Apply, repoTarget(testutil.NewTestClient(t, stub.Server(t)), "acme", "widget", true))
+	if err == nil || !strings.Contains(err.Error(), "ruleset.bypass_actors[1]: duplicate bypass actor Integration:29110") {
+		t.Fatalf("ProcessRuleset() error = %v, want post-resolution duplicate error", err)
+	}
+	if len(stub.Writes) != 0 {
+		t.Fatalf("writes = %v, want none", stub.Writes)
+	}
+}
+
+func TestProcessRulesetShorthandLookupErrorStopsBeforeWrite(t *testing.T) {
+	stub := defaultRulesetStub()
+	stub.Fallback = func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"Forbidden"}`)
+	}
+	cfg := defaultRulesetConfig(t)
+	cfg.Ruleset.BypassActors = &[]model.RulesetBypassActor{
+		{Team: new("core"), BypassMode: new("always")},
+	}
+	_, err := alter.ProcessRuleset(cfg, alter.Apply, repoTarget(testutil.NewTestClient(t, stub.Server(t)), "acme", "widget", true))
+	if err == nil || !strings.Contains(err.Error(), `resolve ruleset team "core": HTTP 403`) {
+		t.Fatalf("ProcessRuleset() error = %v, want hard lookup error", err)
+	}
+	if len(stub.Writes) != 0 {
+		t.Fatalf("writes = %v, want none", stub.Writes)
+	}
+}
+
+func TestProcessRulesetSkipMakesZeroLookupRequests(t *testing.T) {
+	tests := []struct {
+		name      string
+		configure func(*testutil.RulesetStub)
+		wantLine  string
+	}{
+		{
+			name: "ruleset forbidden skips without lookups",
+			configure: func(s *testutil.RulesetStub) {
+				s.ListStatus = http.StatusForbidden
+				s.ListBody = `{"message":"Forbidden"}`
+			},
+			wantLine: "ruleset.bypass_actors would skip  not available",
+		},
+		{
+			name: "omitted bypass_actors skips scope without lookups",
+			configure: func(s *testutil.RulesetStub) {
+				s.ReadBody = `{"id":42,"name":"Tailor","enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},"rules":[]}`
+			},
+			wantLine: "ruleset.bypass_actors would skip (insufficient scope)  token missing required scope",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var lookups []string
+			stub := defaultRulesetStub()
+			tt.configure(stub)
+			stub.Fallback = func(w http.ResponseWriter, r *http.Request) {
+				lookups = append(lookups, r.Method+" "+r.URL.Path)
+				http.NotFound(w, r)
+			}
+			cfg := &config.Config{
+				Ruleset: &model.RulesetSettings{
+					BypassActors: &[]model.RulesetBypassActor{
+						{App: new("dependabot"), BypassMode: new("always")},
+						{Team: new("core"), BypassMode: new("exempt")},
+					},
+				},
+			}
+			results, err := alter.ProcessRuleset(cfg, alter.Apply, repoTarget(testutil.NewTestClient(t, stub.Server(t)), "acme", "widget", true))
+			if err != nil {
+				t.Fatalf("ProcessRuleset() error: %v", err)
+			}
+			assertResults(t, results, []string{tt.wantLine})
+			if len(lookups) != 0 {
+				t.Fatalf("made lookup requests on skipped ruleset: %v", lookups)
+			}
+			if len(stub.Writes) != 0 {
+				t.Fatalf("writes = %v, want none", stub.Writes)
 			}
 		})
 	}

@@ -22,26 +22,27 @@ import (
 // repoJSON mirrors the repoResponse struct in the gh package for building
 // mock GET /repos/{owner}/{repo} responses.
 type repoJSON struct {
-	DefaultBranch            string   `json:"default_branch,omitempty"`
-	Description              string   `json:"description"`
-	Homepage                 string   `json:"homepage"`
-	HasWiki                  bool     `json:"has_wiki"`
-	HasDiscussions           bool     `json:"has_discussions"`
-	HasProjects              bool     `json:"has_projects"`
-	HasIssues                bool     `json:"has_issues"`
-	AllowMergeCommit         bool     `json:"allow_merge_commit"`
-	AllowSquashMerge         bool     `json:"allow_squash_merge"`
-	AllowRebaseMerge         bool     `json:"allow_rebase_merge"`
-	SquashMergeCommitTitle   string   `json:"squash_merge_commit_title"`
-	SquashMergeCommitMessage string   `json:"squash_merge_commit_message"`
-	MergeCommitTitle         string   `json:"merge_commit_title"`
-	MergeCommitMessage       string   `json:"merge_commit_message"`
-	DeleteBranchOnMerge      bool     `json:"delete_branch_on_merge"`
-	AllowUpdateBranch        bool     `json:"allow_update_branch"`
-	AllowAutoMerge           bool     `json:"allow_auto_merge"`
-	WebCommitSignoffRequired bool     `json:"web_commit_signoff_required"`
-	Topics                   []string `json:"topics"`
-	Permissions              struct {
+	DefaultBranch             string   `json:"default_branch,omitempty"`
+	Description               string   `json:"description"`
+	Homepage                  string   `json:"homepage"`
+	HasWiki                   bool     `json:"has_wiki"`
+	HasDiscussions            bool     `json:"has_discussions"`
+	HasProjects               bool     `json:"has_projects"`
+	HasIssues                 bool     `json:"has_issues"`
+	PullRequestCreationPolicy string   `json:"pull_request_creation_policy"`
+	AllowMergeCommit          bool     `json:"allow_merge_commit"`
+	AllowSquashMerge          bool     `json:"allow_squash_merge"`
+	AllowRebaseMerge          bool     `json:"allow_rebase_merge"`
+	SquashMergeCommitTitle    string   `json:"squash_merge_commit_title"`
+	SquashMergeCommitMessage  string   `json:"squash_merge_commit_message"`
+	MergeCommitTitle          string   `json:"merge_commit_title"`
+	MergeCommitMessage        string   `json:"merge_commit_message"`
+	DeleteBranchOnMerge       bool     `json:"delete_branch_on_merge"`
+	AllowUpdateBranch         bool     `json:"allow_update_branch"`
+	AllowAutoMerge            bool     `json:"allow_auto_merge"`
+	WebCommitSignoffRequired  bool     `json:"web_commit_signoff_required"`
+	Topics                    []string `json:"topics"`
+	Permissions               struct {
 		Admin bool `json:"admin"`
 	} `json:"permissions"`
 	// Omission of SecurityAndAnalysis simulates a token that cannot read security settings, independently of repository admin access.
@@ -1417,4 +1418,171 @@ func TestProcessRepoSettingsDoesNotRewriteDisabledSecurityFixes(t *testing.T) {
 	if len(paths) != 1 || paths[0] != "/repos/testowner/testrepo/vulnerability-alerts" {
 		t.Fatalf("write paths = %v, want vulnerability alerts only", paths)
 	}
+}
+
+func TestExecuteValidatesPullRequestCreationPolicy(t *testing.T) {
+	tests := []struct {
+		name    string
+		policy  string
+		wantErr string
+	}{
+		{name: "accepts all", policy: "all"},
+		{name: "accepts collaborators_only", policy: "collaborators_only"},
+		{name: "rejects invalid", policy: "none", wantErr: `invalid pull_request_creation_policy "none"; must be "all" or "collaborators_only"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ghfake.FakeNoRepo(t)
+			var apiCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				apiCalls.Add(1)
+				if r.URL.Path == "/user" {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"login":"testuser"}`)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			t.Cleanup(server.Close)
+
+			cfg := &config.Config{
+				License: "none",
+				Repository: &model.RepositorySettings{
+					PullRequestCreationPolicy: new(tt.policy),
+				},
+			}
+			_, err := alter.Execute(cfg, t.TempDir(), alter.DryRun, testutil.NewTestClient(t, server), nil, alter.Options{})
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Execute() error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Execute() error = nil, want validation error")
+			}
+			if err.Error() != tt.wantErr {
+				t.Errorf("error = %q, want %q", err, tt.wantErr)
+			}
+			if got := apiCalls.Load(); got != 0 {
+				t.Errorf("Execute() made %d API calls on invalid config, want 0", got)
+			}
+		})
+	}
+}
+
+func TestProcessRepoSettingsPullRequestCreationPolicy(t *testing.T) {
+	t.Run("dry run reports drift without mutating", func(t *testing.T) {
+		ghfake.FakeRepo(t, "testowner", "testrepo")
+		var patchCalled atomic.Int32
+		server := settingsServer(repoJSON{PullRequestCreationPolicy: "all"}, &patchCalled)
+		t.Cleanup(server.Close)
+
+		cfg := &config.Config{
+			Repository: &model.RepositorySettings{
+				PullRequestCreationPolicy: new("collaborators_only"),
+			},
+		}
+		results, err := alter.ProcessRepoSettings(cfg, alter.DryRun, repoTarget(testutil.NewTestClient(t, server), "testowner", "testrepo", true))
+		if err != nil {
+			t.Fatalf("ProcessRepoSettings() error: %v", err)
+		}
+		want := []alter.RepoSettingResult{
+			{Field: "pull_request_creation_policy", Category: alter.WouldSet, Value: "collaborators_only", Before: "all"},
+		}
+		if !reflect.DeepEqual(results, want) {
+			t.Errorf("results = %#v, want %#v", results, want)
+		}
+		if patchCalled.Load() != 0 {
+			t.Errorf("DryRun made %d PATCH calls, want 0", patchCalled.Load())
+		}
+	})
+
+	t.Run("apply patches only when value differs", func(t *testing.T) {
+		ghfake.FakeRepo(t, "testowner", "testrepo")
+		var patchBody map[string]any
+		var patchCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/testowner/testrepo":
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `{"has_wiki":true,"pull_request_creation_policy":"all","permissions":{"admin":true}}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/testowner/testrepo/actions/permissions/workflow":
+				fmt.Fprint(w, `{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/testowner/testrepo/private-vulnerability-reporting":
+				fmt.Fprint(w, `{"enabled":false}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/testowner/testrepo/automated-security-fixes":
+				fmt.Fprint(w, `{"enabled":false,"paused":false}`)
+			case r.Method == http.MethodPatch && r.URL.Path == "/repos/testowner/testrepo":
+				patchCalls.Add(1)
+				if err := json.NewDecoder(r.Body).Decode(&patchBody); err != nil {
+					t.Errorf("decode PATCH body: %v", err)
+				}
+				w.WriteHeader(http.StatusOK)
+				fmt.Fprint(w, `{}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(server.Close)
+		client := testutil.NewTestClient(t, server)
+
+		// Differs: sends pull_request_creation_policy in PATCH.
+		cfgDiff := &config.Config{
+			Repository: &model.RepositorySettings{
+				HasWiki:                   new(true),
+				PullRequestCreationPolicy: new("collaborators_only"),
+			},
+		}
+		results, err := alter.ProcessRepoSettings(cfgDiff, alter.Apply, repoTarget(client, "testowner", "testrepo", true))
+		if err != nil {
+			t.Fatalf("ProcessRepoSettings(diff) error: %v", err)
+		}
+		if patchCalls.Load() != 1 {
+			t.Fatalf("PATCH calls = %d, want 1", patchCalls.Load())
+		}
+		if len(patchBody) != 1 || patchBody["pull_request_creation_policy"] != "collaborators_only" {
+			t.Fatalf("PATCH body = %v, want only pull_request_creation_policy=collaborators_only", patchBody)
+		}
+		if results[1].Field != "pull_request_creation_policy" || results[1].Category != alter.WouldSet {
+			t.Errorf("result = %+v, want pull_request_creation_policy WouldSet", results[1])
+		}
+
+		// Matches alone: sends no PATCH.
+		patchBody = nil
+		cfgMatch := &config.Config{
+			Repository: &model.RepositorySettings{
+				PullRequestCreationPolicy: new("all"),
+			},
+		}
+		results, err = alter.ProcessRepoSettings(cfgMatch, alter.Apply, repoTarget(client, "testowner", "testrepo", true))
+		if err != nil {
+			t.Fatalf("ProcessRepoSettings(match) error: %v", err)
+		}
+		if patchCalls.Load() != 1 {
+			t.Fatalf("PATCH calls after matching apply = %d, want 1", patchCalls.Load())
+		}
+		if len(results) != 1 || results[0].Category != alter.RepoNoChange {
+			t.Errorf("results = %+v, want single RepoNoChange", results)
+		}
+
+		// Matches alongside another changed field: PATCH omits pull_request_creation_policy.
+		patchBody = nil
+		cfgMixed := &config.Config{
+			Repository: &model.RepositorySettings{
+				HasWiki:                   new(false),
+				PullRequestCreationPolicy: new("all"),
+			},
+		}
+		if _, err := alter.ProcessRepoSettings(cfgMixed, alter.Apply, repoTarget(client, "testowner", "testrepo", true)); err != nil {
+			t.Fatalf("ProcessRepoSettings(mixed) error: %v", err)
+		}
+		if patchCalls.Load() != 2 {
+			t.Fatalf("PATCH calls after mixed apply = %d, want 2", patchCalls.Load())
+		}
+		if len(patchBody) != 1 || patchBody["has_wiki"] != false {
+			t.Fatalf("PATCH body = %v, want only has_wiki=false without pull_request_creation_policy", patchBody)
+		}
+	})
 }

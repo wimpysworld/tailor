@@ -12,25 +12,26 @@ import (
 
 // repoResponse holds the subset of GitHub repository fields read from the API.
 type repoResponse struct {
-	Description              string   `json:"description"`
-	Homepage                 string   `json:"homepage"`
-	HasWiki                  bool     `json:"has_wiki"`
-	HasDiscussions           bool     `json:"has_discussions"`
-	HasProjects              bool     `json:"has_projects"`
-	HasIssues                bool     `json:"has_issues"`
-	AllowMergeCommit         bool     `json:"allow_merge_commit"`
-	AllowSquashMerge         bool     `json:"allow_squash_merge"`
-	AllowRebaseMerge         bool     `json:"allow_rebase_merge"`
-	SquashMergeCommitTitle   string   `json:"squash_merge_commit_title"`
-	SquashMergeCommitMessage string   `json:"squash_merge_commit_message"`
-	MergeCommitTitle         string   `json:"merge_commit_title"`
-	MergeCommitMessage       string   `json:"merge_commit_message"`
-	DeleteBranchOnMerge      bool     `json:"delete_branch_on_merge"`
-	AllowUpdateBranch        bool     `json:"allow_update_branch"`
-	AllowAutoMerge           bool     `json:"allow_auto_merge"`
-	WebCommitSignoffRequired bool     `json:"web_commit_signoff_required"`
-	Topics                   []string `json:"topics"`
-	Permissions              struct {
+	Description               string   `json:"description"`
+	Homepage                  string   `json:"homepage"`
+	HasWiki                   bool     `json:"has_wiki"`
+	HasDiscussions            bool     `json:"has_discussions"`
+	HasProjects               bool     `json:"has_projects"`
+	HasIssues                 bool     `json:"has_issues"`
+	PullRequestCreationPolicy string   `json:"pull_request_creation_policy"`
+	AllowMergeCommit          bool     `json:"allow_merge_commit"`
+	AllowSquashMerge          bool     `json:"allow_squash_merge"`
+	AllowRebaseMerge          bool     `json:"allow_rebase_merge"`
+	SquashMergeCommitTitle    string   `json:"squash_merge_commit_title"`
+	SquashMergeCommitMessage  string   `json:"squash_merge_commit_message"`
+	MergeCommitTitle          string   `json:"merge_commit_title"`
+	MergeCommitMessage        string   `json:"merge_commit_message"`
+	DeleteBranchOnMerge       bool     `json:"delete_branch_on_merge"`
+	AllowUpdateBranch         bool     `json:"allow_update_branch"`
+	AllowAutoMerge            bool     `json:"allow_auto_merge"`
+	WebCommitSignoffRequired  bool     `json:"web_commit_signoff_required"`
+	Topics                    []string `json:"topics"`
+	Permissions               struct {
 		Admin bool `json:"admin"`
 	} `json:"permissions"`
 	// SecurityAndAnalysis is absent from the response when the token lacks
@@ -85,24 +86,25 @@ func ReadRepoSettings(client *api.RESTClient, owner, name string) (*model.Reposi
 	}
 
 	s := &model.RepositorySettings{
-		Description:              new(repo.Description),
-		Homepage:                 new(repo.Homepage),
-		HasWiki:                  new(repo.HasWiki),
-		HasDiscussions:           new(repo.HasDiscussions),
-		HasProjects:              new(repo.HasProjects),
-		HasIssues:                new(repo.HasIssues),
-		AllowMergeCommit:         new(repo.AllowMergeCommit),
-		AllowSquashMerge:         new(repo.AllowSquashMerge),
-		AllowRebaseMerge:         new(repo.AllowRebaseMerge),
-		SquashMergeCommitTitle:   new(repo.SquashMergeCommitTitle),
-		SquashMergeCommitMessage: new(repo.SquashMergeCommitMessage),
-		MergeCommitTitle:         new(repo.MergeCommitTitle),
-		MergeCommitMessage:       new(repo.MergeCommitMessage),
-		DeleteBranchOnMerge:      new(repo.DeleteBranchOnMerge),
-		AllowUpdateBranch:        new(repo.AllowUpdateBranch),
-		AllowAutoMerge:           new(repo.AllowAutoMerge),
-		Topics:                   &repo.Topics,
-		WebCommitSignoffRequired: new(repo.WebCommitSignoffRequired),
+		Description:               new(repo.Description),
+		Homepage:                  new(repo.Homepage),
+		HasWiki:                   new(repo.HasWiki),
+		HasDiscussions:            new(repo.HasDiscussions),
+		HasProjects:               new(repo.HasProjects),
+		HasIssues:                 new(repo.HasIssues),
+		PullRequestCreationPolicy: new(repo.PullRequestCreationPolicy),
+		AllowMergeCommit:          new(repo.AllowMergeCommit),
+		AllowSquashMerge:          new(repo.AllowSquashMerge),
+		AllowRebaseMerge:          new(repo.AllowRebaseMerge),
+		SquashMergeCommitTitle:    new(repo.SquashMergeCommitTitle),
+		SquashMergeCommitMessage:  new(repo.SquashMergeCommitMessage),
+		MergeCommitTitle:          new(repo.MergeCommitTitle),
+		MergeCommitMessage:        new(repo.MergeCommitMessage),
+		DeleteBranchOnMerge:       new(repo.DeleteBranchOnMerge),
+		AllowUpdateBranch:         new(repo.AllowUpdateBranch),
+		AllowAutoMerge:            new(repo.AllowAutoMerge),
+		Topics:                    &repo.Topics,
+		WebCommitSignoffRequired:  new(repo.WebCommitSignoffRequired),
 	}
 
 	var warnings []error

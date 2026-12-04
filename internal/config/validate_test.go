@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -168,6 +170,7 @@ func TestRepositorySettingNamesContainsExpectedFields(t *testing.T) {
 		"merge_commit_message",
 		"merge_commit_title",
 		"private_vulnerability_reporting_enabled",
+		"pull_request_creation_policy",
 		"secret_scanning",
 		"secret_scanning_non_provider_patterns",
 		"secret_scanning_push_protection",
@@ -709,6 +712,9 @@ func TestValidateRepoStringSettingsMergeEnums(t *testing.T) {
 		set     func(*model.RepositorySettings, *string)
 		wantErr string
 	}{
+		{name: "pull request creation policy all", value: "all", set: func(r *model.RepositorySettings, v *string) { r.PullRequestCreationPolicy = v }},
+		{name: "pull request creation policy collaborators_only", value: "collaborators_only", set: func(r *model.RepositorySettings, v *string) { r.PullRequestCreationPolicy = v }},
+		{name: "pull request creation policy invalid", value: "none", set: func(r *model.RepositorySettings, v *string) { r.PullRequestCreationPolicy = v }, wantErr: `invalid pull_request_creation_policy "none"; must be "all" or "collaborators_only"`},
 		{name: "squash title PR_TITLE", value: "PR_TITLE", set: func(r *model.RepositorySettings, v *string) { r.SquashMergeCommitTitle = v }},
 		{name: "squash title COMMIT_OR_PR_TITLE", value: "COMMIT_OR_PR_TITLE", set: func(r *model.RepositorySettings, v *string) { r.SquashMergeCommitTitle = v }},
 		{name: "squash title invalid", value: "MERGE_MESSAGE", set: func(r *model.RepositorySettings, v *string) { r.SquashMergeCommitTitle = v }, wantErr: `invalid squash_merge_commit_title "MERGE_MESSAGE"; must be "PR_TITLE" or "COMMIT_OR_PR_TITLE"`},
@@ -749,5 +755,44 @@ func TestValidateRepoStringSettingsMergeEnums(t *testing.T) {
 func TestValidateRepoStringSettingsAcceptsNilRepository(t *testing.T) {
 	if err := ValidateRepoStringSettings(&Config{}); err != nil {
 		t.Fatalf("ValidateRepoStringSettings() returned unexpected error: %v", err)
+	}
+}
+
+func TestLoadPullRequestCreationPolicy(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		wantErr string
+	}{
+		{name: "all", value: "all"},
+		{name: "collaborators_only", value: "collaborators_only"},
+		{name: "invalid", value: "none", wantErr: `invalid pull_request_creation_policy "none"; must be "all" or "collaborators_only"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			content := fmt.Sprintf("license: none\nrepository:\n  pull_request_creation_policy: %s\n", tt.value)
+			if err := os.WriteFile(filepath.Join(dir, ConfigSwatchPath), []byte(content), 0o600); err != nil {
+				t.Fatalf("WriteFile: %v", err)
+			}
+
+			cfg, err := Load(dir)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Load() error = %v, want nil", err)
+				}
+				if cfg.Repository == nil || cfg.Repository.PullRequestCreationPolicy == nil || *cfg.Repository.PullRequestCreationPolicy != tt.value {
+					t.Fatalf("PullRequestCreationPolicy = %v, want %q", cfg.Repository.PullRequestCreationPolicy, tt.value)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Load() error = nil, want validation error")
+			}
+			if err.Error() != tt.wantErr {
+				t.Errorf("error = %q, want %q", err, tt.wantErr)
+			}
+		})
 	}
 }
