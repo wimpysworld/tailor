@@ -1014,6 +1014,7 @@ func TestCaptureRepoFieldCoversAllRepositoryFields(t *testing.T) {
 		HasDiscussions:                    new(true),
 		HasProjects:                       new(true),
 		HasIssues:                         new(true),
+		PullRequestCreationPolicy:         new("all"),
 		AllowMergeCommit:                  new(true),
 		AllowSquashMerge:                  new(true),
 		AllowRebaseMerge:                  new(true),
@@ -1040,5 +1041,8 @@ func TestCaptureRepoFieldCoversAllRepositoryFields(t *testing.T) {
 		if !captureRepoField(dst, live, field.YAMLKey) {
 			t.Errorf("captureRepoField did not capture repository field %q", field.YAMLKey)
 		}
+	}
+	if restored := repoSettingsFromSnapshot(dst); !reflect.DeepEqual(restored, live) {
+		t.Errorf("repoSettingsFromSnapshot(dst) = %+v, want %+v", restored, live)
 	}
 }

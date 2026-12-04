@@ -47,6 +47,7 @@ type repositorySnapshot struct {
 	HasDiscussions                    *bool     `json:"has_discussions,omitempty"`
 	HasProjects                       *bool     `json:"has_projects,omitempty"`
 	HasIssues                         *bool     `json:"has_issues,omitempty"`
+	PullRequestCreationPolicy         *string   `json:"pull_request_creation_policy,omitempty"`
 	AllowMergeCommit                  *bool     `json:"allow_merge_commit,omitempty"`
 	AllowSquashMerge                  *bool     `json:"allow_squash_merge,omitempty"`
 	AllowRebaseMerge                  *bool     `json:"allow_rebase_merge,omitempty"`
@@ -453,6 +454,8 @@ func captureRepoField(dst *repositorySnapshot, live *model.RepositorySettings, f
 		return capturePtr(&dst.HasProjects, live.HasProjects)
 	case "has_issues":
 		return capturePtr(&dst.HasIssues, live.HasIssues)
+	case "pull_request_creation_policy":
+		return capturePtr(&dst.PullRequestCreationPolicy, live.PullRequestCreationPolicy)
 	case "allow_merge_commit":
 		return capturePtr(&dst.AllowMergeCommit, live.AllowMergeCommit)
 	case "allow_squash_merge":

@@ -631,6 +631,7 @@ func repoSettingsFromSnapshot(snap *repositorySnapshot) *model.RepositorySetting
 		HasDiscussions:                    clonePtr(snap.HasDiscussions),
 		HasProjects:                       clonePtr(snap.HasProjects),
 		HasIssues:                         clonePtr(snap.HasIssues),
+		PullRequestCreationPolicy:         clonePtr(snap.PullRequestCreationPolicy),
 		AllowMergeCommit:                  clonePtr(snap.AllowMergeCommit),
 		AllowSquashMerge:                  clonePtr(snap.AllowSquashMerge),
 		AllowRebaseMerge:                  clonePtr(snap.AllowRebaseMerge),
