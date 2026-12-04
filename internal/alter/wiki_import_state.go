@@ -30,11 +30,11 @@ func wikiGitDirectory(dir string) (string, string, error) {
 }
 
 func tailorGitDirectory(dir, storageLabel, worktreeLabel, metadataLabel string) (string, string, error) {
-	project, err := filepath.Abs(dir)
+	rawProject, err := filepath.Abs(dir)
 	if err != nil {
 		return "", "", err
 	}
-	project, err = filepath.EvalSymlinks(project)
+	project, err := filepath.EvalSymlinks(rawProject)
 	if err != nil {
 		return "", "", err
 	}
@@ -46,7 +46,7 @@ func tailorGitDirectory(dir, storageLabel, worktreeLabel, metadataLabel string) 
 		return "", "", fmt.Errorf("%s Git metadata path contains a symlink", metadataLabel)
 	}
 	if err == nil && info.Mode().IsRegular() {
-		if err := checkGitDirFileNoSymlink(project, metadataLabel); err != nil {
+		if err := checkGitDirFileNoSymlink(rawProject, project, metadataLabel); err != nil {
 			return "", "", err
 		}
 	}
@@ -66,13 +66,16 @@ func tailorGitDirectory(dir, storageLabel, worktreeLabel, metadataLabel string) 
 	}
 	gitDir := filepath.Clean(gitPath)
 	clean, err := filepath.EvalSymlinks(gitDir)
-	if err != nil || clean != gitDir {
+	if err != nil {
+		return "", "", fmt.Errorf("resolving %s Git metadata path: %w", metadataLabel, err)
+	}
+	if !gitDirPathMatchesResolved(gitDir, clean, rawProject) {
 		return "", "", fmt.Errorf("%s Git metadata path contains a symlink", metadataLabel)
 	}
-	return gitDir, project, nil
+	return clean, project, nil
 }
 
-func checkGitDirFileNoSymlink(project, metadataLabel string) error {
+func checkGitDirFileNoSymlink(rawProject, project, metadataLabel string) error {
 	root, err := os.OpenRoot(project)
 	if err != nil {
 		return err
@@ -95,15 +98,72 @@ func checkGitDirFileNoSymlink(project, metadataLabel string) error {
 	if raw == "" {
 		return nil
 	}
-	if !filepath.IsAbs(raw) {
-		raw = filepath.Join(project, raw)
+	target := filepath.FromSlash(raw)
+	if !filepath.IsAbs(target) {
+		target = project + string(filepath.Separator) + target
 	}
-	raw = filepath.Clean(raw)
-	clean, err := filepath.EvalSymlinks(raw)
-	if err != nil || clean != raw {
+	clean, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		if info, lerr := os.Lstat(target); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s Git metadata path contains a symlink", metadataLabel)
+		}
+		return fmt.Errorf("resolving %s Git metadata path: %w", metadataLabel, err)
+	}
+	if !gitDirPathMatchesResolved(filepath.Clean(target), clean, rawProject) {
 		return fmt.Errorf("%s Git metadata path contains a symlink", metadataLabel)
 	}
 	return nil
+}
+
+// gitDirPathMatchesResolved accepts an OS-level or shared worktree-ancestor
+// symlink prefix (such as /var -> /private/var on macOS) while rejecting any
+// symlink below that prefix.
+func gitDirPathMatchesResolved(raw, clean, rawProject string) bool {
+	if clean == raw {
+		return true
+	}
+	if common := commonAncestorPath(rawProject, filepath.Dir(raw)); common != "" {
+		if resolvedCommon, err := filepath.EvalSymlinks(common); err == nil && resolvedCommon != common {
+			if rel, err := filepath.Rel(common, raw); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				if filepath.Join(resolvedCommon, rel) == clean {
+					return true
+				}
+			}
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		for _, alias := range []string{"/var", "/tmp", "/etc"} {
+			if rest, ok := strings.CutPrefix(raw, alias+"/"); ok {
+				if resolvedAlias, err := filepath.EvalSymlinks(alias); err == nil && filepath.Join(resolvedAlias, rest) == clean {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func commonAncestorPath(a, b string) string {
+	a = filepath.Clean(a)
+	b = filepath.Clean(b)
+	vol := filepath.VolumeName(a)
+	if vol != filepath.VolumeName(b) {
+		return ""
+	}
+	sep := string(filepath.Separator)
+	aParts := strings.Split(strings.TrimPrefix(a, vol), sep)
+	bParts := strings.Split(strings.TrimPrefix(b, vol), sep)
+	i := 0
+	for i < len(aParts) && i < len(bParts) && aParts[i] == bParts[i] {
+		i++
+	}
+	if i == 0 {
+		return ""
+	}
+	if i == 1 && aParts[0] == "" {
+		return vol + sep
+	}
+	return vol + strings.Join(aParts[:i], sep)
 }
 
 func readWikiGitMetadata(dir string, unmerged bool) (string, error) {
