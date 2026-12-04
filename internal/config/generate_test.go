@@ -326,3 +326,214 @@ func TestDefaultConfigEmptyLicenseError(t *testing.T) {
 		t.Errorf("error = %q, want it to mention license must not be empty", err.Error())
 	}
 }
+
+func TestApplyLiveStateClearsDefaults(t *testing.T) {
+	cfg, err := DefaultConfig("MIT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings := ApplyLiveState(cfg, LiveState{}, nil)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v, want none", warnings)
+	}
+	if cfg.Repository != nil || cfg.ImmutableReleases != nil || cfg.Actions != nil ||
+		cfg.CodeScanning != nil || cfg.CodeQuality != nil || cfg.Ruleset != nil ||
+		cfg.Labels != nil || cfg.Variables != nil || cfg.InferredHomepage != "" {
+		t.Fatalf("live-imported sections not cleared: %+v", cfg)
+	}
+	dir := t.TempDir()
+	if err := Write(dir, cfg, "2026-04-01", "Initially fitted"); err != nil {
+		t.Fatalf("Write() error: %v", err)
+	}
+	loaded, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if loaded.Repository != nil || loaded.ImmutableReleases != nil || loaded.Actions != nil ||
+		loaded.CodeScanning != nil || loaded.CodeQuality != nil || loaded.Ruleset != nil ||
+		loaded.Labels != nil || loaded.Variables != nil {
+		t.Fatalf("loaded config fell back to defaults: %+v", loaded)
+	}
+}
+
+func TestApplyLiveStateRepositoryMetadataAndEnums(t *testing.T) {
+	cfg, err := DefaultConfig("MIT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := LiveState{
+		Repository: &model.RepositorySettings{
+			Description:                       new("live desc"),
+			Homepage:                          new("https://example.com"),
+			AllowMergeCommit:                  new(false),
+			SquashMergeCommitTitle:            new(""),
+			SquashMergeCommitMessage:          new(""),
+			MergeCommitTitle:                  new(""),
+			MergeCommitMessage:                new(""),
+			DefaultWorkflowPermissions:        new("invalid"),
+			SecretScanning:                    new(""),
+			SecretScanningPushProtection:      new("unknown"),
+			SecretScanningNonProviderPatterns: new("enabled"),
+		},
+	}
+	warnings := ApplyLiveState(cfg, live, new("flag desc"))
+	if len(warnings) != 2 {
+		t.Fatalf("warnings = %v (len %d), want 2", warnings, len(warnings))
+	}
+	testutil.AssertPtrEqual(t, cfg.Repository.Description, new("flag desc"), "description")
+	testutil.AssertPtrEqual(t, cfg.Repository.Homepage, new("https://example.com"), "homepage")
+	if cfg.InferredHomepage != "https://example.com" || cfg.HomepageDeclared() {
+		t.Fatalf("InferredHomepage = %q, HomepageDeclared = %v; want inferred provenance", cfg.InferredHomepage, cfg.HomepageDeclared())
+	}
+	if cfg.Repository.SquashMergeCommitTitle != nil || cfg.Repository.SquashMergeCommitMessage != nil ||
+		cfg.Repository.MergeCommitTitle != nil || cfg.Repository.MergeCommitMessage != nil {
+		t.Fatalf("empty merge commit enums not nilled: %+v", cfg.Repository)
+	}
+	if cfg.Repository.DefaultWorkflowPermissions != nil || cfg.Repository.SecretScanning != nil ||
+		cfg.Repository.SecretScanningPushProtection != nil {
+		t.Fatalf("invalid or empty workflow/secret scanning enums not nilled: %+v", cfg.Repository)
+	}
+	testutil.AssertPtrEqual(t, cfg.Repository.SecretScanningNonProviderPatterns, new("enabled"), "secret_scanning_non_provider_patterns")
+
+	dir := t.TempDir()
+	if err := Write(dir, cfg, "2026-04-01", "Initially fitted"); err != nil {
+		t.Fatalf("Write() error: %v", err)
+	}
+	loaded, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if loaded.InferredHomepage != "https://example.com" || loaded.HomepageDeclared() {
+		t.Fatalf("loaded InferredHomepage = %q, HomepageDeclared = %v; want preserved inferred marker", loaded.InferredHomepage, loaded.HomepageDeclared())
+	}
+}
+
+func TestApplyLiveStateActionsEdgeCases(t *testing.T) {
+	t.Run("disabled actions clears allowed and selected", func(t *testing.T) {
+		cfg, err := DefaultConfig("MIT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := ApplyLiveState(cfg, LiveState{
+			Actions: &model.ActionsSettings{
+				Enabled:            new(false),
+				AllowedActions:     new(""),
+				SHAPinningRequired: new(true),
+				GitHubOwnedAllowed: new(true),
+				VerifiedAllowed:    new(true),
+				PatternsAllowed:    &[]string{"actions/*"},
+			},
+		}, nil)
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v, want none", warnings)
+		}
+		if cfg.Actions == nil {
+			t.Fatal("cfg.Actions is nil, want enabled=false preserved")
+		}
+		testutil.AssertPtrEqual(t, cfg.Actions.Enabled, new(false), "actions.enabled")
+		if cfg.Actions.AllowedActions != nil || cfg.Actions.GitHubOwnedAllowed != nil ||
+			cfg.Actions.VerifiedAllowed != nil || cfg.Actions.PatternsAllowed != nil {
+			t.Fatalf("disabled actions retained allowed or selected fields: %+v", cfg.Actions)
+		}
+	})
+
+	t.Run("incomplete selected omits allowed_actions with warning", func(t *testing.T) {
+		cfg, err := DefaultConfig("MIT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		warnings := ApplyLiveState(cfg, LiveState{
+			Actions: &model.ActionsSettings{
+				Enabled:            new(true),
+				AllowedActions:     new("selected"),
+				SHAPinningRequired: new(true),
+			},
+		}, nil)
+		if len(warnings) != 1 {
+			t.Fatalf("warnings = %v (len %d), want 1", warnings, len(warnings))
+		}
+		if cfg.Actions == nil || cfg.Actions.AllowedActions != nil {
+			t.Fatalf("cfg.Actions = %+v, want non-nil with AllowedActions nil", cfg.Actions)
+		}
+		testutil.AssertPtrEqual(t, cfg.Actions.Enabled, new(true), "actions.enabled")
+		testutil.AssertPtrEqual(t, cfg.Actions.SHAPinningRequired, new(true), "actions.sha_pinning_required")
+	})
+
+	t.Run("retention outside 1..90 omitted and empty actions becomes nil", func(t *testing.T) {
+		for _, days := range []int{0, 400} {
+			cfg, err := DefaultConfig("MIT")
+			if err != nil {
+				t.Fatal(err)
+			}
+			warnings := ApplyLiveState(cfg, LiveState{
+				Actions: &model.ActionsSettings{
+					ArtifactAndLogRetention: &model.ArtifactAndLogRetentionSettings{Days: new(days)},
+				},
+			}, nil)
+			if len(warnings) != 1 {
+				t.Fatalf("days=%d: warnings = %v (len %d), want 1", days, warnings, len(warnings))
+			}
+			if cfg.Actions != nil {
+				t.Fatalf("days=%d: cfg.Actions = %+v, want nil when no Actions fields remain", days, cfg.Actions)
+			}
+		}
+	})
+}
+
+func TestApplyLiveStateSetupRulesetLabelsAndVariables(t *testing.T) {
+	cfg, err := DefaultConfig("MIT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings := ApplyLiveState(cfg, LiveState{
+		CodeScanning: &model.CodeScanningSettings{
+			State:       new("configured"),
+			QuerySuite:  new("extended"),
+			ThreatModel: new("remote"),
+			Languages:   &[]string{"go", "actions"},
+		},
+		CodeQuality: &model.CodeQualitySettings{
+			State:     new("bogus"),
+			Languages: &[]string{"go"},
+		},
+		Ruleset: &model.RulesetSettings{
+			Enforcement:  new("evaluate"),
+			BypassActors: &[]model.RulesetBypassActor{},
+		},
+		Labels: []model.LabelEntry{
+			{Name: "bug", Color: "d73a4a", Description: "Broken"},
+			{Name: "no-desc", Color: "ffffff", Description: ""},
+			{Name: "Bug", Color: "000000", Description: "Duplicate casing"},
+		},
+		Variables: []model.VariableEntry{},
+	}, nil)
+
+	// Expect 4 warnings: invalid code_quality, evaluate ruleset, no-desc label, duplicate Bug label.
+	if len(warnings) != 4 {
+		t.Fatalf("warnings = %v (len %d), want 4", warnings, len(warnings))
+	}
+	if cfg.CodeScanning == nil || cfg.CodeScanning.Languages == nil || len(*cfg.CodeScanning.Languages) != 0 {
+		t.Fatalf("CodeScanning = %+v, want Languages = &[]string{}", cfg.CodeScanning)
+	}
+	if cfg.CodeQuality != nil {
+		t.Fatalf("CodeQuality = %+v, want nil for invalid state", cfg.CodeQuality)
+	}
+	if cfg.Ruleset != nil {
+		t.Fatalf("Ruleset = %+v, want nil for evaluate enforcement", cfg.Ruleset)
+	}
+	wantLabels := []model.LabelEntry{{Name: "bug", Color: "d73a4a", Description: "Broken"}}
+	if !reflect.DeepEqual(cfg.Labels, wantLabels) {
+		t.Fatalf("Labels = %+v, want %+v", cfg.Labels, wantLabels)
+	}
+	if cfg.Variables != nil {
+		t.Fatalf("Variables = %#v, want nil for empty live slice", cfg.Variables)
+	}
+
+	dir := t.TempDir()
+	if err := Write(dir, cfg, "2026-04-01", "Initially fitted"); err != nil {
+		t.Fatalf("Write() error: %v", err)
+	}
+	if _, err := Load(dir); err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+}

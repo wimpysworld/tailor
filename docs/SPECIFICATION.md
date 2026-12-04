@@ -1116,9 +1116,9 @@ The live display contains at most three lines and stops before final standard ou
 
 ### `fit <path>`
 
-Creates a project directory and writes `.tailor.yml` from the embedded `swatches/.tailor.yml` defaults, including for existing projects. Only repository `description` and `homepage` come from GitHub. `fit` does not copy swatch files or apply settings. After `fit`, change into `<path>`, review `.tailor.yml`, and run `baste` before `alter`.
+By default, `fit` creates a project directory and writes `.tailor.yml` from the embedded `swatches/.tailor.yml` defaults, including for existing projects. Only repository `description` and `homepage` come from GitHub. Pass `--import` on an existing repository checkout to populate `.tailor.yml` from live GitHub settings instead of embedded defaults. `fit` does not copy swatch files or apply settings. After `fit`, change into `<path>`, review `.tailor.yml`, and run `baste` before `alter`.
 
-The defaults can disable an existing wiki, Code Quality and immutable releases, and replace an existing `Tailor` ruleset when `alter` applies them. Edit the generated config before `alter` to preserve different settings. Topics stay unmanaged because the embedded defaults omit them.
+Without `--import`, the defaults can disable an existing wiki, Code Quality and immutable releases, and replace an existing `Tailor` ruleset when `alter` applies them. Edit the generated config before `alter` to preserve different settings, or run `fit <path> --import` to start from live GitHub state. Topics stay unmanaged under default `fit` because the embedded defaults omit them.
 
 The default swatch set contains 37 registered destinations:
 
@@ -1166,13 +1166,41 @@ A `license` key is included in `.tailor.yml` by default (`license: BlueOak-1.0.0
 
 `--description=<text>` sets the `description` field in the `repository` section of `.tailor.yml`, overriding any value from GitHub. `fit` does not apply the description - it is applied at `alter` time.
 
+`--import` imports live GitHub repository settings into a new `.tailor.yml` instead of populating managed GitHub sections from the embedded defaults.
+
 **Repository settings resolution at `fit` time**: `fit` detects repository context by querying GitHub remotes in `<path>`. If a GitHub remote exists, the project has repository context. If no remote is found, no repository context exists. Repository context detection reads git remotes (via `go-gh`), so `git` must be present when a GitHub remote exists - which is always the case in practice, since the remote implies a git repository.
 
 When several remotes exist, Tailor prefers `origin`, then `github`, then `upstream`, then any other remote. This deliberately reverses the gh CLI order: Tailor manages the repository the user administers and pushes to, so in a fork clone the fork (`origin`) wins over the parent (`upstream`). A default repository recorded by `gh repo set-default` (the `remote.<name>.gh-resolved` git config) overrides this priority. This selection applies to every command that uses repository context (`fit`, `alter`, `baste`, `docket`).
 
-When repository context exists, `fit` reads `GET /repos/{owner}/{repo}` and copies only `description` and `homepage`, exactly, including empty strings. An explicit `--description` overrides the GitHub description. Empty metadata does not trigger a fallback to the repository name or URL. Non-empty imported homepages retain the inferred marker for the Pages safeguards described above. An imported empty homepage stays explicit and unchanged by Pages.
+Without `--import`, default `fit` behaviour is unchanged. When repository context exists, `fit` reads `GET /repos/{owner}/{repo}` and copies only `description` and `homepage`, exactly, including empty strings. An explicit `--description` overrides the GitHub description. Empty metadata does not trigger a fallback to the repository name or URL. Non-empty imported homepages retain the inferred marker for the Pages safeguards described above. An imported empty homepage stays explicit and unchanged by Pages.
 
-All other managed settings come from the embedded defaults. `fit` makes no import-only reads for security features, Actions workflow permissions, immutable releases, CodeQL, Code Quality, or the `Tailor` ruleset. When no repository context exists, `description` defaults to the project directory name unless `--description` is explicit, and `homepage` stays omitted. `alter` applies declared settings regardless of their source.
+All other managed settings come from the embedded defaults. Default `fit` makes no import-only reads for security features, Actions workflow permissions, immutable releases, CodeQL, Code Quality, the `Tailor` ruleset, labels, or variables. When no repository context exists, `description` defaults to the project directory name unless `--description` is explicit, and `homepage` stays omitted. `alter` applies declared settings regardless of their source.
+
+**Live-state import (`--import`)**:
+
+- **Preconditions**: `<path>` must already exist and be a directory, with a detected GitHub remote using the remote priority above, valid GitHub authentication for the repository host (`GET /user`), and no existing `.tailor.yml`. `--import` does not create directories. If `<path>` does not exist or is not a directory, `fit` fails with a directory access error before any write. If `<path>` has no GitHub remote, `fit` exits with `--import requires a GitHub repository remote in <path>`. If `.tailor.yml` already exists, `fit` exits with `.tailor.yml already exists at <path>; edit it directly to change swatch configuration`.
+- **Imported live endpoints**: `fit --import` calls the ten existing GitHub read clients in `internal/gh/`:
+  1. Repository settings (`ReadRepoSettings`): `GET /repos/{owner}/{repo}` (repository fields, `topics`, and `security_and_analysis` when admin access is present), `GET /repos/{owner}/{repo}/actions/permissions/workflow`, `GET /repos/{owner}/{repo}/private-vulnerability-reporting`, `GET /repos/{owner}/{repo}/vulnerability-alerts`, and `GET /repos/{owner}/{repo}/automated-security-fixes`.
+  2. Immutable releases (`ReadImmutableReleases`): `GET /repos/{owner}/{repo}/immutable-releases` (with the admin-verified `404`-as-disabled probe).
+  3. Actions policy (`ReadActionsPolicy` with selected actions): `GET /repos/{owner}/{repo}/actions/permissions` and, when `allowed_actions` is `selected`, `GET /repos/{owner}/{repo}/actions/permissions/selected-actions`.
+  4. Actions artifact and log retention (`ReadActionsRetention`): `GET /repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention`.
+  5. Fork pull request contributor approval (`ReadForkPRContributorApproval`): repository visibility via `GET /repos/{owner}/{repo}` (skipping private repositories as unavailable) and `GET /repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval`.
+  6. Code scanning default setup (`ReadCodeScanningSetup`): `GET /repos/{owner}/{repo}/code-scanning/default-setup`.
+  7. Code Quality setup (`ReadCodeQualitySetup`): `GET /repos/{owner}/{repo}/code-quality/setup`.
+  8. Branch ruleset (`ReadTailorRuleset`): `GET /repos/{owner}/{repo}/rulesets?per_page=100&includes_parents=false&targets=branch` and, when a repository-owned branch ruleset named `Tailor` exists, `GET /repos/{owner}/{repo}/rulesets/{ruleset_id}?includes_parents=false`.
+  9. Labels (`ReadLabels`): paginated `GET /repos/{owner}/{repo}/labels`.
+  10. Repository Actions variables (`ReadVariables`): paginated `GET /repos/{owner}/{repo}/actions/variables`.
+
+  `license`, `swatches`, `languages`, `mcp`, `pages`, and `social` retain the embedded defaults (with `--license` overriding `license`). Non-`Tailor` rulesets, classic branch protection, secrets, Pages, Wiki, local languages, and MCP settings are not imported.
+- **Omitted sections without fallback**: `fit --import` clears the embedded defaults for all eight live-imported sections (`repository`, `immutable_releases`, `actions`, `code_scanning`, `code_quality`, `ruleset`, `labels`, and `variables`) before applying live values. Any section or field that is absent on GitHub, blocked by insufficient scope (`403`/`404` on sub-endpoints or omitted `security_and_analysis` or `bypass_actors`), unavailable (such as CodeQL, Code Quality, rulesets, or fork pull request approval on a private repository), or dropped during validation stays omitted instead of falling back to embedded defaults. `--description` still overrides the live GitHub description, and a non-empty imported `homepage` keeps the inferred homepage marker for Pages safeguards (while an empty imported `homepage` stays explicit). Both `code_scanning` and `code_quality` write `languages: []` when imported, or are omitted when skipped or invalid. Empty `labels` or `variables` lists omit those sections, and `repository` or `actions` is omitted when no fields remain.
+- **Unimportable-value filtering and warnings**: Tailor prints one `warning: <reason>` line to `stderr` for each skipped section, dropped field, or skipped item:
+  - `repository`: omits `description` or `homepage` with a warning when it contains control characters (unless `--description` supplies `description`), omits empty enum strings silently (`squash_merge_commit_title`, `squash_merge_commit_message`, `merge_commit_title`, `merge_commit_message`, `default_workflow_permissions`, `secret_scanning`, `secret_scanning_push_protection`, and `secret_scanning_non_provider_patterns`), omits unsupported non-empty enum values with a warning, and omits `topics` with a warning if topic validation fails.
+  - `actions`: omits `allowed_actions` and selected-action fields (`github_owned_allowed`, `verified_allowed`, `patterns_allowed`) silently when `enabled` is `false` or `allowed_actions` is empty. When reading `selected-actions` fails with insufficient scope, omits `allowed_actions` and all three selected-action fields (with the access warning). Omits `allowed_actions` and selected-action fields with a warning when `allowed_actions` is `selected` and selected-action fields are incomplete or `patterns_allowed` contains control characters, or when `allowed_actions` has an unsupported value. Omits `artifact_and_log_retention` with a warning when `days` is missing or outside 1 to 90. Omits `fork_pr_contributor_approval` with a warning when `approval_policy` is missing, unsupported, or unavailable.
+  - `code_scanning` and `code_quality`: omit the section with a warning when `state` is missing or validation fails.
+  - `ruleset`: omits the section with a warning when it fails `ValidateRuleset` or `ValidateCompleteRuleset` (for example `enforcement: evaluate`, which is Enterprise-only).
+  - `labels`: validates each live label with Tailor's label rules (including non-empty description, valid hex colour, length limits, and case-insensitive uniqueness) and the 1000-label limit, omitting invalid or excess entries individually with one warning per label while keeping valid labels.
+- **Hard errors**: Rate limits (`429` or rate-limit `403`), network errors, HTTP `5xx` responses, and other non-access read errors stop `fit --import` immediately and return the error without writing `.tailor.yml`.
+- **Interaction with `MergeDefaults`**: A newly fitted `.tailor.yml` sets its own swatch entry to `alteration: always`. On a subsequent `tailor baste` or `tailor alter`, `MergeDefaults` restores absent sections and nil fields that have built-in defaults (`repository` fields other than `description`, `homepage`, and `topics`, `actions` core fields and `fork_pr_contributor_approval`, `code_scanning`, `code_quality`, `ruleset`, and an absent or empty `labels` section) and manages them in the same run. (`immutable_releases`, `actions.artifact_and_log_retention`, `variables`, and `repository` metadata stay unmanaged when omitted.) To keep sections omitted by `--import` unmanaged on later runs, review `.tailor.yml` before `tailor alter` and either declare explicit values or set the `.tailor.yml` swatch entry to `alteration: first-fit` (skips default merging unless `--recut` is passed) or `alteration: never` (skips default merging permanently, including under `--recut`).
 
 This policy applies only when `fit` creates a config. Existing configs retain their declared values, including values that an earlier `fit` copied from GitHub. Default merging remains append-only, including with `--recut`. Edit an existing config directly to change those values.
 
@@ -1188,14 +1216,17 @@ tailor fit ./my-project --license=none
 
 # Set description (overrides any value from GitHub)
 tailor fit ./my-project --description="My awesome project"
+
+# Import live GitHub repository settings into a new .tailor.yml
+tailor fit . --import
 ```
 
-If `<path>` already exists but does not contain `.tailor.yml`, `fit` proceeds without error and creates the configuration. If `<path>` already exists and contains `.tailor.yml`, `fit` exits with an error: `.tailor.yml already exists at <path>; edit it directly to change swatch configuration`. `fit` creates all intermediate directories in `<path>` as needed.
+Without `--import`, if `<path>` already exists and does not contain `.tailor.yml`, `fit` proceeds without error and creates the configuration, creating any missing intermediate directories in `<path>`. With `--import`, `<path>` must already exist and no directories are created. In both modes, if `<path>` already contains `.tailor.yml`, `fit` exits with an error: `.tailor.yml already exists at <path>; edit it directly to change swatch configuration`.
 
 Generates:
 
-- Project directory at `<path>`
-- `.tailor.yml` at `<path>/.tailor.yml`, with embedded defaults for all managed settings and each active default swatch at its default alteration mode. The licence flag and metadata rules above provide the only value overrides. Both `code_scanning` and `code_quality` use `languages: []`. The config starts with `# Initially fitted by tailor on <DATE>` (YYYY-MM-DD, no time).
+- Project directory at `<path>` (without `--import` only)
+- `.tailor.yml` at `<path>/.tailor.yml`, starting with `# Initially fitted by tailor on <DATE>` (YYYY-MM-DD, no time). Without `--import`, it contains embedded defaults for all managed settings and each active default swatch at its default alteration mode, with the licence flag and metadata rules above as the only overrides, and `languages: []` for both `code_scanning` and `code_quality`. With `--import`, it populates the live-imported sections from GitHub (omitting absent, blocked, or unimportable sections without falling back to embedded defaults) while keeping embedded defaults for `swatches`, `languages`, `mcp`, `pages`, `social`, and `license` (unless `--license` is given).
 
 ### `alter`
 

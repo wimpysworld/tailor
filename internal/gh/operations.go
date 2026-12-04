@@ -32,6 +32,7 @@ const (
 	OpSetCodeScanningSetup
 	OpFetchCodeQualitySetup
 	OpSetCodeQualitySetup
+	OpFetchLabels
 	OpCreateLabel
 	OpUpdateLabel
 	OpListRulesets
@@ -199,6 +200,8 @@ func (o Operation) String() string {
 		return "fetch code quality setup"
 	case OpSetCodeQualitySetup:
 		return "set code quality setup"
+	case OpFetchLabels:
+		return "fetch labels"
 	case OpCreateLabel, OpUpdateLabel:
 		return labelOperationText(o.Kind, o.Label)
 	case OpListRulesets:

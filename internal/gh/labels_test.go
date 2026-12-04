@@ -2,6 +2,7 @@ package gh
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -112,6 +113,62 @@ func TestReadLabelsAPIError(t *testing.T) {
 	_, err := ReadLabels(client, "testowner", "testrepo")
 	if err == nil {
 		t.Fatal("ReadLabels() expected error, got nil")
+	}
+}
+
+func TestReadLabelsErrorClassification(t *testing.T) {
+	tests := []struct {
+		name            string
+		status          int
+		header          string
+		headerVal       string
+		body            string
+		access, limited bool
+	}{
+		{name: "403 scope", status: http.StatusForbidden, body: `{"message":"Forbidden"}`, access: true},
+		{name: "404 missing", status: http.StatusNotFound, body: `{"message":"Not Found"}`, access: true},
+		{name: "429 rate limit", status: http.StatusTooManyRequests, body: `{"message":"Too Many Requests"}`, limited: true},
+		{name: "403 primary rate limit", status: http.StatusForbidden, header: "X-RateLimit-Remaining", headerVal: "0", body: `{"message":"Forbidden"}`, limited: true},
+		{name: "403 secondary rate limit", status: http.StatusForbidden, header: "Retry-After", headerVal: "60", body: `{"message":"Forbidden"}`, limited: true},
+		{name: "403 rate limit message", status: http.StatusForbidden, body: `{"message":"API rate limit exceeded"}`, limited: true},
+		{name: "500 server error", status: http.StatusInternalServerError, body: `{"message":"Internal Server Error"}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if tt.header != "" {
+					w.Header().Set(tt.header, tt.headerVal)
+				}
+				w.WriteHeader(tt.status)
+				fmt.Fprint(w, tt.body)
+			}))
+			t.Cleanup(server.Close)
+
+			got, err := ReadLabels(newTestClient(t, server), "testowner", "testrepo")
+			if err == nil || got != nil {
+				t.Fatalf("ReadLabels() = %#v, %v; want nil slice and error", got, err)
+			}
+			if isAccessError(err) != tt.access {
+				t.Errorf("isAccessError(%v) = %v, want %v", err, isAccessError(err), tt.access)
+			}
+			if isRateLimitError(err) != tt.limited {
+				t.Errorf("isRateLimitError(%v) = %v, want %v", err, isRateLimitError(err), tt.limited)
+			}
+			if tt.access {
+				var scopeErr *ErrInsufficientScope
+				if !errors.As(err, &scopeErr) || scopeErr.Operation.Kind != OpFetchLabels || scopeErr.Operation.String() != "fetch labels" {
+					t.Errorf("ErrInsufficientScope operation = %+v, want OpFetchLabels (%q)", scopeErr, "fetch labels")
+				}
+			}
+			if tt.limited {
+				var limitErr *ErrRateLimited
+				if !errors.As(err, &limitErr) || limitErr.Operation.Kind != OpFetchLabels || limitErr.Operation.String() != "fetch labels" {
+					t.Errorf("ErrRateLimited operation = %+v, want OpFetchLabels (%q)", limitErr, "fetch labels")
+				}
+			}
+		})
 	}
 }
 

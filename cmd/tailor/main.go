@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -43,6 +44,7 @@ type FitCmd struct {
 	Path        string  `arg:"" help:"Project directory to create."`
 	License     string  `help:"Licence identifier." default:"BlueOak-1.0.0"`
 	Description *string `help:"Repository description."`
+	Import      bool    `help:"Import live GitHub repository settings into .tailor.yml."`
 
 	stdout io.Writer
 	stderr io.Writer
@@ -73,7 +75,16 @@ func (f *FitCmd) Run() (runErr error) {
 	// A path that does not exist has no repository context.
 	var repo gh.Repo
 	var ok bool
-	if info, statErr := os.Stat(f.Path); statErr == nil && info.IsDir() {
+	if f.Import {
+		var err error
+		repo, ok, err = gh.RepoContextAt(f.Path)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("--import requires a GitHub repository remote in %s", f.Path)
+		}
+	} else if info, statErr := os.Stat(f.Path); statErr == nil && info.IsDir() {
 		var err error
 		repo, ok, err = gh.RepoContextAt(f.Path)
 		if err != nil {
@@ -91,8 +102,10 @@ func (f *FitCmd) Run() (runErr error) {
 	}
 	observe(output.StageEvent{ID: "auth", Label: "GitHub authentication verified", Phase: "complete"})
 
-	if err := os.MkdirAll(f.Path, 0o755); err != nil {
-		return err
+	if !f.Import {
+		if err := os.MkdirAll(f.Path, 0o755); err != nil {
+			return err
+		}
 	}
 
 	hasConfig, err := config.Exists(f.Path)
@@ -108,13 +121,25 @@ func (f *FitCmd) Run() (runErr error) {
 		return err
 	}
 
-	if ok {
+	switch {
+	case f.Import:
+		observe(output.StageEvent{ID: "import", Label: "Importing GitHub settings", Phase: "start"})
+		live, readWarnings, err := readLiveState(client, repo.Owner, repo.Name)
+		if err != nil {
+			return err
+		}
+		applyWarnings := config.ApplyLiveState(cfg, live, f.Description)
+		observe(output.StageEvent{ID: "import", Label: "GitHub settings imported", Phase: "complete"})
+		for _, warning := range append(readWarnings, applyWarnings...) {
+			fmt.Fprintf(f.stderr, "warning: %s\n", warning)
+		}
+	case ok:
 		live, err := gh.ReadRepoMetadata(client, repo.Owner, repo.Name)
 		if err != nil {
 			return err
 		}
 		config.MergeRepoMetadata(cfg, live, f.Description)
-	} else {
+	default:
 		if f.Description != nil {
 			if cfg.Repository == nil {
 				cfg.Repository = &model.RepositorySettings{}
@@ -143,6 +168,118 @@ func projectName(path string) string {
 		return filepath.Base(abs)
 	}
 	return filepath.Base(path)
+}
+
+func readLiveState(client *api.RESTClient, owner, name string) (config.LiveState, []string, error) {
+	var live config.LiveState
+	var warnings []string
+
+	repoSettings, repoWarnings, err := gh.ReadRepoSettings(client, owner, name)
+	if err != nil {
+		return config.LiveState{}, nil, err
+	}
+	live.Repository = repoSettings
+	for _, w := range repoWarnings {
+		warnings = append(warnings, w.Error())
+	}
+
+	if immutable, err := gh.ReadImmutableReleases(client, owner, name); err != nil {
+		if err := collectImportError(err, &warnings); err != nil {
+			return config.LiveState{}, nil, err
+		}
+	} else if immutable != nil && immutable.Enabled != nil {
+		live.ImmutableReleases = &model.ImmutableReleasesSettings{Enabled: immutable.Enabled}
+	}
+
+	actions, actionsWarnings, err := gh.ReadActionsPolicy(client, owner, name, true)
+	if err != nil {
+		return config.LiveState{}, nil, err
+	}
+	for _, w := range actionsWarnings {
+		warnings = append(warnings, w.Error())
+		var scopeErr *gh.ErrInsufficientScope
+		if errors.As(w, &scopeErr) && scopeErr.Operation.Kind == gh.OpFetchSelectedActionsPermissions {
+			actions.AllowedActions = nil
+			actions.GitHubOwnedAllowed = nil
+			actions.VerifiedAllowed = nil
+			actions.PatternsAllowed = nil
+		}
+	}
+
+	retention, retentionWarnings, err := gh.ReadActionsRetention(client, owner, name)
+	if err != nil {
+		return config.LiveState{}, nil, err
+	}
+	for _, w := range retentionWarnings {
+		warnings = append(warnings, w.Error())
+	}
+	if retention != nil {
+		actions.ArtifactAndLogRetention = &model.ArtifactAndLogRetentionSettings{Days: retention.Days}
+	}
+
+	approval, approvalWarnings, err := gh.ReadForkPRContributorApproval(client, owner, name)
+	if err != nil {
+		return config.LiveState{}, nil, err
+	}
+	for _, w := range approvalWarnings {
+		warnings = append(warnings, w.Error())
+	}
+	if approval != nil {
+		actions.ForkPRContributorApproval = &model.ForkPRContributorApprovalSettings{ApprovalPolicy: approval.ApprovalPolicy}
+	}
+	live.Actions = actions
+
+	if codeScanning, err := gh.ReadCodeScanningSetup(client, owner, name); err != nil {
+		if err := collectImportError(err, &warnings); err != nil {
+			return config.LiveState{}, nil, err
+		}
+	} else {
+		live.CodeScanning = codeScanning
+	}
+
+	if codeQuality, err := gh.ReadCodeQualitySetup(client, owner, name); err != nil {
+		if err := collectImportError(err, &warnings); err != nil {
+			return config.LiveState{}, nil, err
+		}
+	} else {
+		live.CodeQuality = codeQuality
+	}
+
+	if ruleset, _, err := gh.ReadTailorRuleset(client, owner, name); err != nil {
+		if err := collectImportError(err, &warnings); err != nil {
+			return config.LiveState{}, nil, err
+		}
+	} else {
+		live.Ruleset = ruleset
+	}
+
+	if labels, err := gh.ReadLabels(client, owner, name); err != nil {
+		if err := collectImportError(err, &warnings); err != nil {
+			return config.LiveState{}, nil, err
+		}
+	} else {
+		live.Labels = labels
+	}
+
+	if variables, err := gh.ReadVariables(client, owner, name); err != nil {
+		if err := collectImportError(err, &warnings); err != nil {
+			return config.LiveState{}, nil, err
+		}
+	} else {
+		live.Variables = variables
+	}
+
+	return live, warnings, nil
+}
+
+func collectImportError(err error, warnings *[]string) error {
+	var scopeErr *gh.ErrInsufficientScope
+	var setupErr *gh.ErrSetupSkipped
+	if errors.As(err, &scopeErr) || errors.As(err, &setupErr) {
+		*warnings = append(*warnings, err.Error())
+		return nil
+	}
+	return err
 }
 
 // AlterCmd applies configured swatches and GitHub settings to the current project.
