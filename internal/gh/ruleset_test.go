@@ -3,7 +3,9 @@ package gh
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -349,12 +351,205 @@ func TestApplyRulesetRateLimited(t *testing.T) {
 
 func TestRulesetOperationText(t *testing.T) {
 	for kind, want := range map[OperationKind]string{
-		OpListRulesets: "list rulesets",
-		OpFetchRuleset: "fetch ruleset",
-		OpSetRuleset:   "set ruleset",
+		OpListRulesets:       "list rulesets",
+		OpFetchRuleset:       "fetch ruleset",
+		OpSetRuleset:         "set ruleset",
+		OpResolveRulesetApp:  "resolve ruleset app",
+		OpResolveRulesetTeam: "resolve ruleset team",
 	} {
 		if got := Op(kind).String(); got != want {
 			t.Errorf("Op(%d).String() = %q, want %q", kind, got, want)
 		}
+	}
+}
+
+func TestResolveRulesetAppAndTeam(t *testing.T) {
+	tests := []struct {
+		name         string
+		team         bool
+		owner        string
+		slug         string
+		status       int
+		headers      map[string]string
+		body         string
+		wantPath     string
+		wantID       int
+		wantErr      string
+		wantRateKind OperationKind
+	}{
+		{
+			name:     "app success",
+			slug:     "dependabot",
+			status:   http.StatusOK,
+			body:     `{"id":29110,"slug":"dependabot"}`,
+			wantPath: "/apps/dependabot",
+			wantID:   29110,
+		},
+		{
+			name:     "app escapes path segment",
+			slug:     "my/app",
+			status:   http.StatusOK,
+			body:     `{"id":99}`,
+			wantPath: "/apps/my%2Fapp",
+			wantID:   99,
+		},
+		{
+			name:     "app not found is hard error",
+			slug:     "missing",
+			status:   http.StatusNotFound,
+			body:     `{"message":"Not Found"}`,
+			wantPath: "/apps/missing",
+			wantErr:  `resolve ruleset app "missing": HTTP 404`,
+		},
+		{
+			name:     "app forbidden is hard error",
+			slug:     "private-app",
+			status:   http.StatusForbidden,
+			body:     `{"message":"Forbidden"}`,
+			wantPath: "/apps/private-app",
+			wantErr:  `resolve ruleset app "private-app": HTTP 403`,
+		},
+		{
+			name:     "app server error is hard error",
+			slug:     "broken",
+			status:   http.StatusInternalServerError,
+			body:     `{"message":"boom"}`,
+			wantPath: "/apps/broken",
+			wantErr:  `resolve ruleset app "broken": HTTP 500`,
+		},
+		{
+			name:     "app zero id rejected",
+			slug:     "zero-app",
+			status:   http.StatusOK,
+			body:     `{"id":0}`,
+			wantPath: "/apps/zero-app",
+			wantErr:  `resolve ruleset app "zero-app": response returned invalid id 0`,
+		},
+		{
+			name:         "app rate limited 429",
+			slug:         "dependabot",
+			status:       http.StatusTooManyRequests,
+			body:         `{"message":"rate limit exceeded"}`,
+			wantPath:     "/apps/dependabot",
+			wantRateKind: OpResolveRulesetApp,
+		},
+		{
+			name:     "team success",
+			team:     true,
+			owner:    "acme",
+			slug:     "core-maintainers",
+			status:   http.StatusOK,
+			body:     `{"id":77,"slug":"core-maintainers"}`,
+			wantPath: "/orgs/acme/teams/core-maintainers",
+			wantID:   77,
+		},
+		{
+			name:     "team escapes owner and slug",
+			team:     true,
+			owner:    "acme/org",
+			slug:     "core?team",
+			status:   http.StatusOK,
+			body:     `{"id":88}`,
+			wantPath: "/orgs/acme%2Forg/teams/core%3Fteam",
+			wantID:   88,
+		},
+		{
+			name:     "team not found is hard error",
+			team:     true,
+			owner:    "acme",
+			slug:     "ghost",
+			status:   http.StatusNotFound,
+			body:     `{"message":"Not Found"}`,
+			wantPath: "/orgs/acme/teams/ghost",
+			wantErr:  `resolve ruleset team "ghost": HTTP 404`,
+		},
+		{
+			name:     "team forbidden is hard error",
+			team:     true,
+			owner:    "acme",
+			slug:     "secret",
+			status:   http.StatusForbidden,
+			body:     `{"message":"Forbidden"}`,
+			wantPath: "/orgs/acme/teams/secret",
+			wantErr:  `resolve ruleset team "secret": HTTP 403`,
+		},
+		{
+			name:     "team negative id rejected",
+			team:     true,
+			owner:    "acme",
+			slug:     "bad",
+			status:   http.StatusOK,
+			body:     `{"id":-4}`,
+			wantPath: "/orgs/acme/teams/bad",
+			wantErr:  `resolve ruleset team "bad": response returned invalid id -4`,
+		},
+		{
+			name:         "team rate limited 403",
+			team:         true,
+			owner:        "acme",
+			slug:         "core",
+			status:       http.StatusForbidden,
+			headers:      map[string]string{"X-RateLimit-Remaining": "0"},
+			body:         `{"message":"API rate limit exceeded"}`,
+			wantPath:     "/orgs/acme/teams/core",
+			wantRateKind: OpResolveRulesetTeam,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotPath string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.EscapedPath()
+				for k, v := range tt.headers {
+					w.Header().Set(k, v)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				fmt.Fprint(w, tt.body)
+			}))
+			t.Cleanup(server.Close)
+
+			client := testutil.NewTestClient(t, server)
+			var (
+				id  int
+				err error
+			)
+			if tt.team {
+				id, err = ResolveRulesetTeam(client, tt.owner, tt.slug)
+			} else {
+				id, err = ResolveRulesetApp(client, tt.slug)
+			}
+
+			if gotPath != tt.wantPath {
+				t.Errorf("request path = %q, want %q", gotPath, tt.wantPath)
+			}
+
+			var (
+				skipped *ErrSetupSkipped
+				scope   *ErrInsufficientScope
+				limited *ErrRateLimited
+			)
+			switch {
+			case tt.wantRateKind != OpNone:
+				if !errors.As(err, &limited) || limited.Operation.Kind != tt.wantRateKind {
+					t.Fatalf("error = %v, want *ErrRateLimited with kind %v", err, tt.wantRateKind)
+				}
+			case tt.wantErr != "":
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("error = %v, want error containing %q", err, tt.wantErr)
+				}
+				if errors.As(err, &skipped) || errors.As(err, &scope) || errors.As(err, &limited) {
+					t.Fatalf("error = %T (%v), want hard error without skip, scope, or rate-limit type", err, err)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if id != tt.wantID {
+					t.Errorf("id = %d, want %d", id, tt.wantID)
+				}
+			}
+		})
 	}
 }

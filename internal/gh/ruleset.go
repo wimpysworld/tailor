@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"github.com/cli/go-gh/v2/pkg/api"
 	"github.com/wimpysworld/tailor/internal/model"
@@ -183,6 +184,46 @@ func classifyRulesetWriteError(err error, operation Operation) error {
 		return &ErrSetupSkipped{StatusCode: httpErr.StatusCode, Reason: SetupNotAvailable, Operation: operation}
 	}
 	return fmt.Errorf("%s: %w", operation, err)
+}
+
+type rulesetActorLookupResponse struct {
+	ID int `json:"id"`
+}
+
+// ResolveRulesetApp looks up a GitHub App by slug and returns its numeric integration ID.
+// Rate-limit responses return *ErrRateLimited. All other failures return a hard error.
+func ResolveRulesetApp(client *api.RESTClient, slug string) (int, error) {
+	path := fmt.Sprintf("apps/%s", url.PathEscape(slug))
+	return resolveRulesetActor(client, path, Op(OpResolveRulesetApp), slug)
+}
+
+// ResolveRulesetTeam looks up an organisation team by slug and returns its numeric team ID.
+// Rate-limit responses return *ErrRateLimited. All other failures return a hard error.
+func ResolveRulesetTeam(client *api.RESTClient, owner, slug string) (int, error) {
+	path := fmt.Sprintf("orgs/%s/teams/%s", url.PathEscape(owner), url.PathEscape(slug))
+	return resolveRulesetActor(client, path, Op(OpResolveRulesetTeam), slug)
+}
+
+func resolveRulesetActor(client *api.RESTClient, path string, operation Operation, slug string) (int, error) {
+	var response rulesetActorLookupResponse
+	err := boundedHTTPError(client.Get(path, &response))
+	if err != nil {
+		return 0, classifyRulesetLookupError(err, operation, slug)
+	}
+	if response.ID <= 0 {
+		return 0, fmt.Errorf("%s %q: response returned invalid id %d", operation, slug, response.ID)
+	}
+	return response.ID, nil
+}
+
+// classifyRulesetLookupError maps rate limits to *ErrRateLimited and keeps every
+// other failure (404, 403, 5xx, or non-HTTP) as a hard error.
+func classifyRulesetLookupError(err error, operation Operation, slug string) error {
+	var httpErr *api.HTTPError
+	if errors.As(err, &httpErr) && isRateLimitHTTPError(httpErr) {
+		return classifyHTTPError(err, operation)
+	}
+	return fmt.Errorf("%s %q: %w", operation, slug, err)
 }
 
 // rulesetFromResponse converts a full ruleset response into the config

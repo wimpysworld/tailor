@@ -165,7 +165,7 @@ func TestRulesetNames(t *testing.T) {
 		want []string
 	}{
 		{name: "settings", got: RulesetSettingNames, want: []string{"bypass_actors", "conditions", "enforcement", "rules"}},
-		{name: "bypass actor", got: RulesetBypassActorNames, want: []string{"actor_id", "actor_type", "bypass_mode"}},
+		{name: "bypass actor", got: RulesetBypassActorNames, want: []string{"actor_id", "actor_type", "app", "bypass_mode", "role", "team"}},
 		{name: "conditions", got: RulesetConditionsNames, want: []string{"ref_name"}},
 		{name: "ref_name", got: RulesetRefNameNames, want: []string{"exclude", "include"}},
 		{name: "rules", got: RulesetRulesNames, want: []string{"code_scanning", "creation", "deletion", "non_fast_forward", "pull_request", "required_linear_history", "required_signatures", "required_status_checks", "update"}},

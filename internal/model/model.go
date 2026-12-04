@@ -241,6 +241,16 @@ type RulesetRepositoryRole struct {
 // documents them.
 var RulesetRepositoryRoles = []RulesetRepositoryRole{{2, "maintain"}, {4, "write"}, {5, "admin"}}
 
+// RulesetRepositoryRoleID returns the GitHub RepositoryRole actor_id for name.
+func RulesetRepositoryRoleID(name string) (int, bool) {
+	for _, role := range RulesetRepositoryRoles {
+		if role.Name == name {
+			return role.ID, true
+		}
+	}
+	return 0, false
+}
+
 // RulesetSettings holds the managed fields of the Tailor branch ruleset.
 // Pointer types distinguish absent fields from zero values.
 type RulesetSettings struct {
@@ -255,10 +265,14 @@ type RulesetSettings struct {
 }
 
 // RulesetBypassActor describes one actor that can bypass the ruleset.
-// ActorID is nil for a DeployKey actor.
+// An actor uses either explicit ActorType (with ActorID for non-DeployKey
+// actors) or one shorthand field: Role, App, or Team.
 type RulesetBypassActor struct {
 	ActorID    *int    `yaml:"actor_id,omitempty"`
 	ActorType  *string `yaml:"actor_type,omitempty"`
+	Role       *string `yaml:"role,omitempty"`
+	App        *string `yaml:"app,omitempty"`
+	Team       *string `yaml:"team,omitempty"`
 	BypassMode *string `yaml:"bypass_mode,omitempty"`
 
 	// Extra captures any YAML keys not mapped to struct fields above.
