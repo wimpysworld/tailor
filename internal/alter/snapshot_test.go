@@ -1231,13 +1231,38 @@ func TestCaptureRepoFieldCoversAllRepositoryFields(t *testing.T) {
 		SecretScanningPushProtection:      new("enabled"),
 		SecretScanningNonProviderPatterns: new("enabled"),
 	}
-	dst := &repositorySnapshot{}
 	for _, field := range model.RepositorySettingFields(live) {
-		if !captureRepoField(dst, live, field.YAMLKey) {
-			t.Errorf("captureRepoField did not capture repository field %q", field.YAMLKey)
+		if !field.Set {
+			t.Fatalf("live fixture is missing repository field %q", field.YAMLKey)
 		}
-	}
-	if restored := repoSettingsFromSnapshot(dst); !reflect.DeepEqual(restored, live) {
-		t.Errorf("repoSettingsFromSnapshot(dst) = %+v, want %+v", restored, live)
+		want := &model.RepositorySettings{}
+		reflect.ValueOf(want).Elem().Field(field.Index).Set(field.Value)
+
+		for _, tc := range []struct {
+			name string
+			src  *model.RepositorySettings
+		}{
+			{name: "full", src: live},
+			{name: "isolated", src: want},
+		} {
+			single := &repositorySnapshot{}
+			if !captureRepoField(single, tc.src, field.YAMLKey) {
+				t.Errorf("captureRepoField(%q) (%s) returned false", field.YAMLKey, tc.name)
+				continue
+			}
+			for _, got := range model.RepositorySettingFields(repoSettingsFromSnapshot(single)) {
+				if got.YAMLKey == field.YAMLKey {
+					if !got.Set {
+						t.Errorf("captureRepoField(%q) (%s): did not populate %q", field.YAMLKey, tc.name, field.YAMLKey)
+					} else if !reflect.DeepEqual(got.Value.Interface(), field.Value.Interface()) {
+						t.Errorf("captureRepoField(%q) (%s): got %v, want %v", field.YAMLKey, tc.name, got.Value.Elem().Interface(), field.Value.Elem().Interface())
+					}
+					continue
+				}
+				if got.Set {
+					t.Errorf("captureRepoField(%q) (%s): unexpectedly populated %q", field.YAMLKey, tc.name, got.YAMLKey)
+				}
+			}
+		}
 	}
 }
