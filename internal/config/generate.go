@@ -146,6 +146,7 @@ func applyLiveRepository(cfg *Config, live *model.RepositorySettings, descriptio
 		field   **string
 		allowed []string
 	}{
+		{"pull_request_creation_policy", &repo.PullRequestCreationPolicy, []string{"all", "collaborators_only"}},
 		{"squash_merge_commit_title", &repo.SquashMergeCommitTitle, []string{"PR_TITLE", "COMMIT_OR_PR_TITLE"}},
 		{"squash_merge_commit_message", &repo.SquashMergeCommitMessage, []string{"PR_BODY", "COMMIT_MESSAGES", "BLANK"}},
 		{"merge_commit_title", &repo.MergeCommitTitle, []string{"PR_TITLE", "MERGE_MESSAGE"}},

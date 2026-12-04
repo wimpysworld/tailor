@@ -410,6 +410,54 @@ func TestApplyLiveStateRepositoryMetadataAndEnums(t *testing.T) {
 	}
 }
 
+func TestApplyLiveStatePullRequestCreationPolicy(t *testing.T) {
+	tests := []struct {
+		name        string
+		liveValue   string
+		wantValue   *string
+		wantWarning bool
+	}{
+		{name: "empty omitted without warning", liveValue: "", wantValue: nil},
+		{name: "all preserved", liveValue: "all", wantValue: new("all")},
+		{name: "collaborators_only preserved", liveValue: "collaborators_only", wantValue: new("collaborators_only")},
+		{name: "unsupported omitted with warning", liveValue: "none", wantValue: nil, wantWarning: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := DefaultConfig("MIT")
+			if err != nil {
+				t.Fatal(err)
+			}
+			warnings := ApplyLiveState(cfg, LiveState{
+				Repository: &model.RepositorySettings{
+					AllowMergeCommit:          new(false),
+					PullRequestCreationPolicy: new(tt.liveValue),
+				},
+			}, nil)
+
+			if !tt.wantWarning {
+				if len(warnings) != 0 {
+					t.Fatalf("warnings = %v, want none", warnings)
+				}
+			} else if len(warnings) != 1 || !strings.Contains(warnings[0], "pull_request_creation_policy") {
+				t.Fatalf("warnings = %v, want one warning for pull_request_creation_policy", warnings)
+			}
+			testutil.AssertPtrEqual(t, cfg.Repository.PullRequestCreationPolicy, tt.wantValue, "pull_request_creation_policy")
+
+			dir := t.TempDir()
+			if err := Write(dir, cfg, "2026-04-01", "Initially fitted"); err != nil {
+				t.Fatalf("Write() error: %v", err)
+			}
+			loaded, err := Load(dir)
+			if err != nil {
+				t.Fatalf("Load() error: %v", err)
+			}
+			testutil.AssertPtrEqual(t, loaded.Repository.PullRequestCreationPolicy, tt.wantValue, "loaded pull_request_creation_policy")
+		})
+	}
+}
+
 func TestApplyLiveStateActionsEdgeCases(t *testing.T) {
 	t.Run("disabled actions clears allowed and selected", func(t *testing.T) {
 		cfg, err := DefaultConfig("MIT")
