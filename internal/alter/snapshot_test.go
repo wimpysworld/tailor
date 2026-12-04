@@ -214,11 +214,11 @@ func TestAPISnapshotStorageBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := recorder.recordImmutableReleases(false); err == nil {
-			t.Fatal("save succeeded over symlinked latest.json")
+		if err := recorder.recordImmutableReleases(false); err == nil || !strings.Contains(err.Error(), "unsafe snapshot publication destination") {
+			t.Fatalf("save err = %v, want unsafe snapshot publication destination error", err)
 		}
-		if _, err := loadAPISnapshot(dir, "github.com", "acme", "widget"); err == nil {
-			t.Fatal("load succeeded through symlinked latest.json")
+		if _, err := loadAPISnapshot(dir, "github.com", "acme", "widget"); err == nil || !strings.Contains(err.Error(), "unsafe snapshot file") {
+			t.Fatalf("load err = %v, want unsafe snapshot file error", err)
 		}
 	})
 
