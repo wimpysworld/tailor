@@ -438,7 +438,7 @@ func TestRevertSecurityPrerequisiteDisableOrdering(t *testing.T) {
 			},
 		})
 
-		var patches []map[string]any
+		var patchBodies []string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			switch {
@@ -460,8 +460,11 @@ func TestRevertSecurityPrerequisiteDisableOrdering(t *testing.T) {
 			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/automated-security-fixes":
 				fmt.Fprint(w, `{"enabled":true}`)
 			case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widget":
-				bodyBytes, _ := io.ReadAll(r.Body)
-				patches = append(patches, decodeJSONMap(t, string(bodyBytes)))
+				bodyBytes, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("reading PATCH body: %v", err)
+				}
+				patchBodies = append(patchBodies, string(bodyBytes))
 				fmt.Fprint(w, `{}`)
 			default:
 				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
@@ -473,17 +476,17 @@ func TestRevertSecurityPrerequisiteDisableOrdering(t *testing.T) {
 		if _, err := Revert(dir, Apply, testutil.NewTestClient(t, server), nil, Options{}); err != nil {
 			t.Fatalf("Revert() error: %v", err)
 		}
-		if len(patches) != 2 {
-			t.Fatalf("PATCH count = %d, want 2: %v", len(patches), patches)
+		if len(patchBodies) != 2 {
+			t.Fatalf("PATCH count = %d, want 2: %v", len(patchBodies), patchBodies)
 		}
-		firstSA := patches[0]["security_and_analysis"].(map[string]any)
+		firstSA := decodeJSONMap(t, patchBodies[0])["security_and_analysis"].(map[string]any)
 		if _, hasSecretScanning := firstSA["secret_scanning"]; hasSecretScanning {
 			t.Fatalf("first PATCH disabled secret_scanning before its dependents: %v", firstSA)
 		}
 		if firstSA["secret_scanning_push_protection"] == nil || firstSA["secret_scanning_non_provider_patterns"] == nil {
 			t.Fatalf("first PATCH missing secret_scanning dependents: %v", firstSA)
 		}
-		secondSA := patches[1]["security_and_analysis"].(map[string]any)
+		secondSA := decodeJSONMap(t, patchBodies[1])["security_and_analysis"].(map[string]any)
 		if secondSA["secret_scanning"] == nil {
 			t.Fatalf("second PATCH missing secret_scanning: %v", secondSA)
 		}
