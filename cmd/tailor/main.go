@@ -34,7 +34,7 @@ type CLI struct {
 	Fit        FitCmd           `cmd:"" help:"Create a new project with default configuration."`
 	Alter      AlterCmd         `cmd:"" help:"Apply swatch templates to the current project."`
 	Baste      BasteCmd         `cmd:"" help:"Preview what alter would do without making any changes."`
-	Revert     RevertCmd        `cmd:"" help:"Restore GitHub repository settings captured before the last alter."`
+	Revert     RevertCmd        `cmd:"" help:"Restore GitHub repository settings captured before the last mutating alter."`
 	Measure    MeasureCmd       `cmd:"" help:"Assess project health files and configuration alignment."`
 	Docket     DocketCmd        `cmd:"" help:"Display GitHub authentication state and repository context."`
 	Social     SocialCmd        `cmd:"" help:"Generate themed social SVG assets and update README markers."`
@@ -334,13 +334,20 @@ func (b *BasteCmd) Run() error {
 	return runAlterWithPolicy(alter.DryRun, b.output, b.stdout, b.stderr)
 }
 
-// RevertCmd restores GitHub repository settings captured before the last alter.
+// RevertCmd restores GitHub repository settings captured before the last mutating alter.
 type RevertCmd struct {
 	DryRun bool `help:"Preview what revert would restore without making any changes."`
 
 	stdout io.Writer
 	stderr io.Writer
 	output *output.Policy
+}
+
+// Help returns extended CLI help for tailor revert.
+func (RevertCmd) Help() string {
+	return `Reads the single private snapshot in Git metadata at <gitDir>/tailor/api-snapshots/latest.json. Tailor retains only the last mutating alter, and revert keeps the snapshot intact so you can run it again.
+
+Restoration is best-effort. Revert skips unavailable, insufficient-scope, owner-enforced, or in-progress endpoints, preserves newly created labels and variables, and disables a newly created Tailor ruleset instead of deleting it. Disabling immutable releases does not unlock already-published releases. Revert does not change local files, .tailor.yml, GitHub Wiki content, or GitHub Pages.`
 }
 
 // Run executes the revert command.
