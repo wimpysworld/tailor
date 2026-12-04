@@ -74,6 +74,7 @@ func TestDefaultConfigMatchesEmbedded(t *testing.T) {
 	testutil.AssertPtrEqual(t, got.Repository.HasDiscussions, new(false), "has_discussions")
 	testutil.AssertPtrEqual(t, got.Repository.HasProjects, new(false), "has_projects")
 	testutil.AssertPtrEqual(t, got.Repository.HasIssues, new(true), "has_issues")
+	testutil.AssertPtrEqual(t, got.Repository.PullRequestCreationPolicy, new("all"), "pull_request_creation_policy")
 	testutil.AssertPtrEqual(t, got.Repository.AllowMergeCommit, new(false), "allow_merge_commit")
 	testutil.AssertPtrEqual(t, got.Repository.AllowSquashMerge, new(true), "allow_squash_merge")
 	testutil.AssertPtrEqual(t, got.Repository.AllowRebaseMerge, new(true), "allow_rebase_merge")
@@ -406,6 +407,54 @@ func TestApplyLiveStateRepositoryMetadataAndEnums(t *testing.T) {
 	}
 	if loaded.InferredHomepage != "https://example.com" || loaded.HomepageDeclared() {
 		t.Fatalf("loaded InferredHomepage = %q, HomepageDeclared = %v; want preserved inferred marker", loaded.InferredHomepage, loaded.HomepageDeclared())
+	}
+}
+
+func TestApplyLiveStatePullRequestCreationPolicy(t *testing.T) {
+	tests := []struct {
+		name        string
+		liveValue   string
+		wantValue   *string
+		wantWarning bool
+	}{
+		{name: "empty omitted without warning", liveValue: "", wantValue: nil},
+		{name: "all preserved", liveValue: "all", wantValue: new("all")},
+		{name: "collaborators_only preserved", liveValue: "collaborators_only", wantValue: new("collaborators_only")},
+		{name: "unsupported omitted with warning", liveValue: "none", wantValue: nil, wantWarning: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := DefaultConfig("MIT")
+			if err != nil {
+				t.Fatal(err)
+			}
+			warnings := ApplyLiveState(cfg, LiveState{
+				Repository: &model.RepositorySettings{
+					AllowMergeCommit:          new(false),
+					PullRequestCreationPolicy: new(tt.liveValue),
+				},
+			}, nil)
+
+			if !tt.wantWarning {
+				if len(warnings) != 0 {
+					t.Fatalf("warnings = %v, want none", warnings)
+				}
+			} else if len(warnings) != 1 || !strings.Contains(warnings[0], "pull_request_creation_policy") {
+				t.Fatalf("warnings = %v, want one warning for pull_request_creation_policy", warnings)
+			}
+			testutil.AssertPtrEqual(t, cfg.Repository.PullRequestCreationPolicy, tt.wantValue, "pull_request_creation_policy")
+
+			dir := t.TempDir()
+			if err := Write(dir, cfg, "2026-04-01", "Initially fitted"); err != nil {
+				t.Fatalf("Write() error: %v", err)
+			}
+			loaded, err := Load(dir)
+			if err != nil {
+				t.Fatalf("Load() error: %v", err)
+			}
+			testutil.AssertPtrEqual(t, loaded.Repository.PullRequestCreationPolicy, tt.wantValue, "loaded pull_request_creation_policy")
+		})
 	}
 }
 

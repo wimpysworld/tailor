@@ -98,6 +98,7 @@ Supported repository settings:
 | `has_discussions` | bool | Enable discussions |
 | `has_projects` | bool | Enable projects |
 | `has_issues` | bool | Enable issues |
+| `pull_request_creation_policy` | string | Who can create pull requests (`all` or `collaborators_only`) |
 | `allow_merge_commit` | bool | Allow merge commits |
 | `allow_squash_merge` | bool | Allow squash merging |
 | `allow_rebase_merge` | bool | Allow rebase merging |
@@ -1594,6 +1595,7 @@ repository:
   has_discussions: false
   has_projects: false
   has_issues: true
+  pull_request_creation_policy: all
   allow_merge_commit: false
   allow_squash_merge: true
   allow_rebase_merge: true

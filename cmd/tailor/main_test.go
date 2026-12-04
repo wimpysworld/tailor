@@ -65,6 +65,7 @@ func TestFitNewDirectoryDefaultConfig(t *testing.T) {
 		"has_discussions:",
 		"has_projects:",
 		"has_issues:",
+		"pull_request_creation_policy: all",
 		"allow_merge_commit:",
 		"allow_squash_merge:",
 		"allow_rebase_merge:",
@@ -942,6 +943,7 @@ func fakeImportAPI(t *testing.T, overrides map[string]http.HandlerFunc) {
 				"has_discussions": true,
 				"has_projects": true,
 				"has_issues": true,
+				"pull_request_creation_policy": "collaborators_only",
 				"allow_merge_commit": true,
 				"allow_squash_merge": true,
 				"allow_rebase_merge": false,
@@ -1074,6 +1076,7 @@ func TestFitImportEndToEndRoundTrip(t *testing.T) {
 	if cfg.InferredHomepage != "https://example.com" || cfg.HomepageDeclared() {
 		t.Fatalf("InferredHomepage = %q, HomepageDeclared = %v", cfg.InferredHomepage, cfg.HomepageDeclared())
 	}
+	testutil.AssertPtrEqual(t, cfg.Repository.PullRequestCreationPolicy, new("collaborators_only"), "pull_request_creation_policy")
 	testutil.AssertPtrEqual(t, cfg.Repository.AllowMergeCommit, new(true), "allow_merge_commit")
 	testutil.AssertPtrEqual(t, cfg.Repository.MergeCommitTitle, new("MERGE_MESSAGE"), "merge_commit_title")
 	testutil.AssertPtrEqual(t, cfg.Repository.DefaultWorkflowPermissions, new("write"), "default_workflow_permissions")
@@ -1194,8 +1197,8 @@ func TestFitImportPartialAccessAndUnimportableValues(t *testing.T) {
 	if cfg.InferredHomepage != "https://example.com" || cfg.HomepageDeclared() {
 		t.Fatalf("InferredHomepage = %q, HomepageDeclared = %v", cfg.InferredHomepage, cfg.HomepageDeclared())
 	}
-	if cfg.Repository.MergeCommitTitle != nil || cfg.Repository.MergeCommitMessage != nil {
-		t.Fatalf("empty merge commit enums not omitted: %+v", cfg.Repository)
+	if cfg.Repository.PullRequestCreationPolicy != nil || cfg.Repository.MergeCommitTitle != nil || cfg.Repository.MergeCommitMessage != nil {
+		t.Fatalf("empty repository enums not omitted: %+v", cfg.Repository)
 	}
 	if cfg.Repository.SecretScanning != nil || cfg.ImmutableReleases != nil ||
 		cfg.CodeQuality != nil || cfg.Ruleset != nil || cfg.Variables != nil {

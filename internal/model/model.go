@@ -71,6 +71,7 @@ type RepositorySettings struct {
 	HasDiscussions                    *bool     `yaml:"has_discussions,omitempty"`
 	HasProjects                       *bool     `yaml:"has_projects,omitempty"`
 	HasIssues                         *bool     `yaml:"has_issues,omitempty"`
+	PullRequestCreationPolicy         *string   `yaml:"pull_request_creation_policy,omitempty"`
 	AllowMergeCommit                  *bool     `yaml:"allow_merge_commit,omitempty"`
 	AllowSquashMerge                  *bool     `yaml:"allow_squash_merge,omitempty"`
 	AllowRebaseMerge                  *bool     `yaml:"allow_rebase_merge,omitempty"`
