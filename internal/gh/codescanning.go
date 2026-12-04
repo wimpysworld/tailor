@@ -46,6 +46,21 @@ func ApplyCodeScanningSetup(client *api.RESTClient, owner, name string, desired 
 	return patchSetup(client, codeScanningSetupPath(owner, name), Op(OpSetCodeScanningSetup), body)
 }
 
+// RestoreCodeScanningSetup sends captured snapshot fields to the code scanning
+// endpoint, including an explicit empty language list when Languages is non-nil.
+// An empty body sends no request.
+// It returns *ErrSetupSkipped when the feature is unavailable or setup is in progress.
+func RestoreCodeScanningSetup(client *api.RESTClient, owner, name string, desired *model.CodeScanningSettings) error {
+	body := codeScanningSetupBody(desired)
+	if desired.Languages != nil && len(*desired.Languages) == 0 {
+		body["languages"] = []string{}
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	return patchSetup(client, codeScanningSetupPath(owner, name), Op(OpSetCodeScanningSetup), body)
+}
+
 // codeScanningSetupBody builds the PATCH body from the set fields of desired.
 // An empty language list is omitted so GitHub detects the languages.
 func codeScanningSetupBody(desired *model.CodeScanningSettings) map[string]any {

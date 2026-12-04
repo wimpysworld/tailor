@@ -403,17 +403,17 @@ func revertCodeScanning(snap *codeScanningSnapshot, mode ApplyMode, target RepoT
 		ThreatModel: clonePtr(snap.ThreatModel),
 		Languages:   cloneStringSlice(snap.Languages),
 	}
-	return processSetup(compareCodeScanning(desired, &model.CodeScanningSettings{}), mode,
+	return processSetup(compareRevertCodeScanning(desired, &model.CodeScanningSettings{}), mode,
 		func() ([]RepoSettingResult, error) {
 			live, err := gh.ReadCodeScanningSetup(target.Client, target.Owner, target.Name)
 			if err != nil {
 				return nil, err
 			}
-			return compareCodeScanning(desired, live), nil
+			return compareRevertCodeScanning(desired, live), nil
 		},
 		func(results []RepoSettingResult) error {
 			apply := changedSettings(desired, results, model.CodeScanningSettingFields)
-			return gh.ApplyCodeScanningSetup(target.Client, target.Owner, target.Name, apply)
+			return gh.RestoreCodeScanningSetup(target.Client, target.Owner, target.Name, apply)
 		})
 }
 
@@ -422,18 +422,49 @@ func revertCodeQuality(snap *codeQualitySnapshot, mode ApplyMode, target RepoTar
 		State:     clonePtr(snap.State),
 		Languages: cloneStringSlice(snap.Languages),
 	}
-	return processSetup(compareCodeQuality(desired, &model.CodeQualitySettings{}), mode,
+	return processSetup(compareRevertCodeQuality(desired, &model.CodeQualitySettings{}), mode,
 		func() ([]RepoSettingResult, error) {
 			live, err := gh.ReadCodeQualitySetup(target.Client, target.Owner, target.Name)
 			if err != nil {
 				return nil, err
 			}
-			return compareCodeQuality(desired, live), nil
+			return compareRevertCodeQuality(desired, live), nil
 		},
 		func(results []RepoSettingResult) error {
 			apply := changedSettings(desired, results, model.CodeQualitySettingFields)
-			return gh.ApplyCodeQualitySetup(target.Client, target.Owner, target.Name, apply)
+			return gh.RestoreCodeQualitySetup(target.Client, target.Owner, target.Name, apply)
 		})
+}
+
+func compareRevertCodeScanning(desired, live *model.CodeScanningSettings) []RepoSettingResult {
+	c := &resultComparer{section: "code_scanning"}
+	c.str("state", desired.State, live.State)
+	c.str("query_suite", desired.QuerySuite, live.QuerySuite)
+	c.str("threat_model", desired.ThreatModel, live.ThreatModel)
+	compareRevertLanguages(c, desired.Languages, live.Languages)
+	return c.results
+}
+
+func compareRevertCodeQuality(desired, live *model.CodeQualitySettings) []RepoSettingResult {
+	c := &resultComparer{section: "code_quality"}
+	c.str("state", desired.State, live.State)
+	compareRevertLanguages(c, desired.Languages, live.Languages)
+	return c.results
+}
+
+func compareRevertLanguages(c *resultComparer, desired, live *[]string) {
+	if desired == nil {
+		return
+	}
+	want := slices.Clone(*desired)
+	slices.Sort(want)
+	before := ""
+	if live != nil {
+		current := slices.Clone(*live)
+		slices.Sort(current)
+		before = listText(current)
+	}
+	c.add("languages", listText(want), before, live != nil && equalStringSets(want, *live))
 }
 
 func revertRuleset(snap *rulesetSnapshot, mode ApplyMode, target RepoTarget) ([]RepoSettingResult, error) {

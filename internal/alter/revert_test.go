@@ -950,3 +950,123 @@ func TestRevertLabelWriteFailureOmitsAppliedResults(t *testing.T) {
 		t.Fatalf("Plain output reported updated on label write failure:\n%s", report.Plain)
 	}
 }
+
+func TestRevertSetupEmptyLanguages(t *testing.T) {
+	t.Run("dry-run and apply restore captured empty languages", func(t *testing.T) {
+		dir, _, _ := snapshotTestRepo(t)
+		ghfake.FakeRepo(t, "acme", "widget")
+		writeCustomSnapshot(t, dir, apiSnapshot{
+			CodeScanning: &codeScanningSnapshot{Languages: new([]string{})},
+			CodeQuality:  &codeQualitySnapshot{Languages: new([]string{})},
+		})
+
+		var requests []recordedRequest
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bodyBytes, _ := io.ReadAll(r.Body)
+			requests = append(requests, recordedRequest{Method: r.Method, Path: r.URL.Path, Body: string(bodyBytes)})
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/code-scanning/default-setup":
+				fmt.Fprint(w, `{"state":"configured","languages":["python","go"]}`)
+			case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widget/code-scanning/default-setup":
+				w.WriteHeader(http.StatusAccepted)
+				fmt.Fprint(w, `{}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/code-quality/setup":
+				fmt.Fprint(w, `{"state":"configured","languages":["go"]}`)
+			case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widget/code-quality/setup":
+				w.WriteHeader(http.StatusAccepted)
+				fmt.Fprint(w, `{}`)
+			default:
+				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		dryReport, err := Revert(dir, DryRun, testutil.NewTestClient(t, server), nil, Options{})
+		if err != nil {
+			t.Fatalf("Revert(DryRun) error: %v", err)
+		}
+		for _, req := range requests {
+			if req.Method != http.MethodGet {
+				t.Fatalf("mutating request under DryRun: %+v", req)
+			}
+		}
+		for _, want := range []string{
+			"would set:                           code_scanning.languages = (none)",
+			"would set:                           code_quality.languages = (none)",
+		} {
+			if !strings.Contains(dryReport.Plain, want) {
+				t.Errorf("DryRun plain output missing %q:\n%s", want, dryReport.Plain)
+			}
+		}
+
+		requests = nil
+		applyReport, err := Revert(dir, Apply, testutil.NewTestClient(t, server), nil, Options{})
+		if err != nil {
+			t.Fatalf("Revert(Apply) error: %v", err)
+		}
+		patches := make(map[string]string)
+		for _, req := range requests {
+			if req.Method == http.MethodPatch {
+				patches[req.Path] = req.Body
+			}
+		}
+		for _, path := range []string{
+			"/repos/acme/widget/code-scanning/default-setup",
+			"/repos/acme/widget/code-quality/setup",
+		} {
+			got, ok := patches[path]
+			if !ok {
+				t.Fatalf("missing PATCH request for %s; recorded: %+v", path, requests)
+			}
+			if got != `{"languages":[]}` {
+				t.Errorf("PATCH %s body = %s, want %s", path, got, `{"languages":[]}`)
+			}
+		}
+		for _, want := range []string{
+			"set:                                 code_scanning.languages = (none)",
+			"set:                                 code_quality.languages = (none)",
+		} {
+			if !strings.Contains(applyReport.Plain, want) {
+				t.Errorf("Apply plain output missing %q:\n%s", want, applyReport.Plain)
+			}
+		}
+	})
+
+	t.Run("already empty languages makes no writes", func(t *testing.T) {
+		dir, _, _ := snapshotTestRepo(t)
+		ghfake.FakeRepo(t, "acme", "widget")
+		writeCustomSnapshot(t, dir, apiSnapshot{
+			CodeScanning: &codeScanningSnapshot{Languages: new([]string{})},
+			CodeQuality:  &codeQualitySnapshot{Languages: new([]string{})},
+		})
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/code-scanning/default-setup":
+				fmt.Fprint(w, `{"state":"configured","languages":[]}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/code-quality/setup":
+				fmt.Fprint(w, `{"state":"configured","languages":[]}`)
+			default:
+				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		report, err := Revert(dir, Apply, testutil.NewTestClient(t, server), nil, Options{})
+		if err != nil {
+			t.Fatalf("Revert(Apply) error: %v", err)
+		}
+		for _, want := range []string{
+			"no change:                           code_scanning.languages (already (none))",
+			"no change:                           code_quality.languages (already (none))",
+		} {
+			if !strings.Contains(report.Plain, want) {
+				t.Errorf("Plain output missing %q:\n%s", want, report.Plain)
+			}
+		}
+	})
+}
