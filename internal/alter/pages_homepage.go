@@ -30,7 +30,12 @@ func processPagesHomepage(cfg *config.Config, mode ApplyMode, target RepoTarget,
 	}
 	result := RepoSettingResult{Field: "homepage", Category: WouldSet, Value: homepage, Before: repository.Homepage}
 	if mode.ShouldWrite() {
-		applied, err := gh.ApplyRepoSettings(target.Client, target.Owner, target.Name, &model.RepositorySettings{Homepage: &homepage}, &model.RepositorySettings{Homepage: &repository.Homepage})
+		live := &model.RepositorySettings{Homepage: &repository.Homepage}
+		desired := &model.RepositorySettings{Homepage: &homepage}
+		if err := target.snapshot.recordRepoSettings(desired, live, []RepoSettingResult{result}); err != nil {
+			return nil, err
+		}
+		applied, err := gh.ApplyRepoSettings(target.Client, target.Owner, target.Name, desired, live)
 		if err != nil {
 			return nil, err
 		}
