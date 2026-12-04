@@ -917,6 +917,7 @@ func TestRevertLabelWriteFailureOmitsAppliedResults(t *testing.T) {
 	dir, _, _ := snapshotTestRepo(t)
 	ghfake.FakeRepo(t, "acme", "widget")
 	writeCustomSnapshot(t, dir, apiSnapshot{
+		ImmutableReleases: &immutableReleasesSnapshot{Enabled: new(true)},
 		Labels: []labelSnapshot{
 			{Name: "Bug", Created: false, Color: "d73a4a", Description: "Old bug"},
 		},
@@ -925,6 +926,10 @@ func TestRevertLabelWriteFailureOmitsAppliedResults(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/immutable-releases":
+			fmt.Fprint(w, `{"enabled":false,"enforced_by_owner":false}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/widget/immutable-releases":
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels":
 			fmt.Fprint(w, `[{"name":"bug","color":"ff0000","description":"New bug"}]`)
 		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widget/labels/bug":
@@ -941,10 +946,21 @@ func TestRevertLabelWriteFailureOmitsAppliedResults(t *testing.T) {
 	if err == nil {
 		t.Fatal("Revert() error = nil, want label write failure")
 	}
+	foundPriorApplied := false
 	for _, item := range report.Document.Items {
-		if item.Outcome == output.Applied || item.Action == "update" {
-			t.Fatalf("failed label revert reported applied item %+v", item)
+		if item.Provenance == "immutable_releases.enabled" && item.Outcome == output.Applied && item.Action == "set" {
+			foundPriorApplied = true
+			continue
 		}
+		if item.Domain == "Labels" || item.Action == "update" {
+			t.Fatalf("failed label revert reported label item %+v", item)
+		}
+	}
+	if !foundPriorApplied {
+		t.Fatalf("partial report missing earlier applied item; items = %+v", report.Document.Items)
+	}
+	if !strings.Contains(report.Plain, "immutable_releases.enabled = true") {
+		t.Fatalf("Plain output missing earlier applied setting:\n%s", report.Plain)
 	}
 	if strings.Contains(report.Plain, "updated:") {
 		t.Fatalf("Plain output reported updated on label write failure:\n%s", report.Plain)
