@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cli/go-gh/v2/pkg/api"
 	"github.com/wimpysworld/tailor/internal/model"
 	"github.com/wimpysworld/tailor/internal/testutil"
 )
@@ -375,6 +376,7 @@ func TestResolveRulesetAppAndTeam(t *testing.T) {
 		wantPath     string
 		wantID       int
 		wantErr      string
+		wantHint     string
 		wantRateKind OperationKind
 	}{
 		{
@@ -400,6 +402,7 @@ func TestResolveRulesetAppAndTeam(t *testing.T) {
 			body:     `{"message":"Not Found"}`,
 			wantPath: "/apps/missing",
 			wantErr:  `resolve ruleset app "missing": HTTP 404`,
+			wantHint: "use numeric actor_id with actor_type: Integration for private apps",
 		},
 		{
 			name:     "app forbidden is hard error",
@@ -408,6 +411,7 @@ func TestResolveRulesetAppAndTeam(t *testing.T) {
 			body:     `{"message":"Forbidden"}`,
 			wantPath: "/apps/private-app",
 			wantErr:  `resolve ruleset app "private-app": HTTP 403`,
+			wantHint: "use numeric actor_id with actor_type: Integration for private apps",
 		},
 		{
 			name:     "app server error is hard error",
@@ -462,6 +466,7 @@ func TestResolveRulesetAppAndTeam(t *testing.T) {
 			body:     `{"message":"Not Found"}`,
 			wantPath: "/orgs/acme/teams/ghost",
 			wantErr:  `resolve ruleset team "ghost": HTTP 404`,
+			wantHint: "teams require an organisation repository and read:org or organisation Members read permission, or use numeric actor_id with actor_type: Team",
 		},
 		{
 			name:     "team forbidden is hard error",
@@ -472,6 +477,7 @@ func TestResolveRulesetAppAndTeam(t *testing.T) {
 			body:     `{"message":"Forbidden"}`,
 			wantPath: "/orgs/acme/teams/secret",
 			wantErr:  `resolve ruleset team "secret": HTTP 403`,
+			wantHint: "teams require an organisation repository and read:org or organisation Members read permission, or use numeric actor_id with actor_type: Team",
 		},
 		{
 			name:     "team negative id rejected",
@@ -538,6 +544,18 @@ func TestResolveRulesetAppAndTeam(t *testing.T) {
 			case tt.wantErr != "":
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want error containing %q", err, tt.wantErr)
+				}
+				if tt.wantHint != "" && !strings.Contains(err.Error(), tt.wantHint) {
+					t.Errorf("error = %q, want hint %q", err.Error(), tt.wantHint)
+				}
+				if tt.wantHint == "" && strings.Contains(err.Error(), "actor_id") {
+					t.Errorf("error = %q, unexpected lookup hint", err.Error())
+				}
+				if tt.status >= http.StatusBadRequest {
+					var httpErr *api.HTTPError
+					if !errors.As(err, &httpErr) || httpErr.StatusCode != tt.status {
+						t.Errorf("error = %v, want wrapped *api.HTTPError with status %d", err, tt.status)
+					}
 				}
 				if errors.As(err, &skipped) || errors.As(err, &scope) || errors.As(err, &limited) {
 					t.Fatalf("error = %T (%v), want hard error without skip, scope, or rate-limit type", err, err)
