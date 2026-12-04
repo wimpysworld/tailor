@@ -249,6 +249,8 @@ func readLiveState(client *api.RESTClient, owner, name string) (config.LiveState
 		if err := collectImportError(err, &warnings); err != nil {
 			return config.LiveState{}, nil, err
 		}
+	} else if ruleset == nil {
+		warnings = append(warnings, "ruleset: no Tailor ruleset found, omitted")
 	} else {
 		live.Ruleset = ruleset
 	}
