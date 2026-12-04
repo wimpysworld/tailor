@@ -347,7 +347,7 @@ type RevertCmd struct {
 func (RevertCmd) Help() string {
 	return `Reads the single private snapshot in Git metadata at <gitDir>/tailor/api-snapshots/latest.json. Tailor retains only the last mutating alter, and revert keeps the snapshot intact so you can run it again.
 
-Restoration is best-effort. Revert skips unavailable, insufficient-scope, owner-enforced, or in-progress endpoints, preserves newly created labels and variables, and disables a newly created Tailor ruleset instead of deleting it. Disabling immutable releases does not unlock already-published releases. Revert does not change local files, .tailor.yml, GitHub Wiki content, or GitHub Pages.`
+Restoration is best-effort. Revert skips unavailable, insufficient-scope, owner-enforced, or in-progress endpoints, preserves newly created labels and variables, and disables a newly created Tailor ruleset instead of deleting it. Disabling immutable releases does not unlock already-published releases. Revert does not change local files, .tailor.yml, GitHub Wiki content, or GitHub Pages deployment state and content, though it still restores a captured repository homepage.`
 }
 
 // Run executes the revert command.
