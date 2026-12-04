@@ -18,19 +18,97 @@ func ProcessRuleset(cfg *config.Config, mode ApplyMode, target RepoTarget) ([]Re
 	if cfg.Ruleset == nil || !target.HasRepo {
 		return nil, nil
 	}
-	var id int64
+	var (
+		id       int64
+		resolved *model.RulesetSettings
+	)
 	return processSetup(compareRuleset(cfg.Ruleset, nil), mode,
 		func() ([]RepoSettingResult, error) {
 			live, liveID, err := gh.ReadTailorRuleset(target.Client, target.Owner, target.Name)
 			if err != nil {
 				return nil, err
 			}
+			resolvedRuleset, err := resolveRulesetBypassActors(cfg.Ruleset, target)
+			if err != nil {
+				return nil, err
+			}
 			id = liveID
-			return compareRuleset(cfg.Ruleset, live), nil
+			resolved = resolvedRuleset
+			return compareRuleset(resolved, live), nil
 		},
 		func([]RepoSettingResult) error {
-			return gh.ApplyRuleset(target.Client, target.Owner, target.Name, id, cfg.Ruleset)
+			return gh.ApplyRuleset(target.Client, target.Owner, target.Name, id, resolved)
 		})
+}
+
+// resolveRulesetBypassActors resolves shorthand bypass actors into a shallow
+// copy of declared with a new bypass_actors slice, leaving declared untouched.
+func resolveRulesetBypassActors(declared *model.RulesetSettings, target RepoTarget) (*model.RulesetSettings, error) {
+	if declared == nil || declared.BypassActors == nil {
+		return declared, nil
+	}
+	resolved := *declared
+	actors := make([]model.RulesetBypassActor, 0, len(*declared.BypassActors))
+	seen := make(map[string]bool, len(*declared.BypassActors))
+	for i, actor := range *declared.BypassActors {
+		var entry model.RulesetBypassActor
+		switch {
+		case actor.Role != nil:
+			roleID, ok := model.RulesetRepositoryRoleID(*actor.Role)
+			if !ok {
+				return nil, fmt.Errorf("ruleset.bypass_actors[%d]: unknown repository role %q", i, *actor.Role)
+			}
+			entry = model.RulesetBypassActor{
+				ActorID:    new(roleID),
+				ActorType:  new("RepositoryRole"),
+				BypassMode: actor.BypassMode,
+			}
+		case actor.App != nil:
+			appID, err := gh.ResolveRulesetApp(target.Client, *actor.App)
+			if err != nil {
+				return nil, fmt.Errorf("ruleset.bypass_actors[%d]: %w", i, err)
+			}
+			entry = model.RulesetBypassActor{
+				ActorID:    new(appID),
+				ActorType:  new("Integration"),
+				BypassMode: actor.BypassMode,
+			}
+		case actor.Team != nil:
+			teamID, err := gh.ResolveRulesetTeam(target.Client, target.Owner, *actor.Team)
+			if err != nil {
+				return nil, fmt.Errorf("ruleset.bypass_actors[%d]: %w", i, err)
+			}
+			entry = model.RulesetBypassActor{
+				ActorID:    new(teamID),
+				ActorType:  new("Team"),
+				BypassMode: actor.BypassMode,
+			}
+		default:
+			entry = actor
+		}
+		if key := canonicalBypassActorKey(entry); key != "" {
+			if seen[key] {
+				return nil, fmt.Errorf("ruleset.bypass_actors[%d]: duplicate bypass actor %s", i, key)
+			}
+			seen[key] = true
+		}
+		actors = append(actors, entry)
+	}
+	resolved.BypassActors = &actors
+	return &resolved, nil
+}
+
+func canonicalBypassActorKey(actor model.RulesetBypassActor) string {
+	if actor.ActorType == nil {
+		return ""
+	}
+	if *actor.ActorType == "DeployKey" {
+		return *actor.ActorType
+	}
+	if actor.ActorID == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:%d", *actor.ActorType, *actor.ActorID)
 }
 
 // compareRuleset returns one result per declared managed field.

@@ -32,11 +32,14 @@ const (
 	OpSetCodeScanningSetup
 	OpFetchCodeQualitySetup
 	OpSetCodeQualitySetup
+	OpFetchLabels
 	OpCreateLabel
 	OpUpdateLabel
 	OpListRulesets
 	OpFetchRuleset
 	OpSetRuleset
+	OpResolveRulesetApp
+	OpResolveRulesetTeam
 	OpFetchImmutableReleases
 	OpSetImmutableReleases
 	OpFetchActionsRetention
@@ -199,6 +202,8 @@ func (o Operation) String() string {
 		return "fetch code quality setup"
 	case OpSetCodeQualitySetup:
 		return "set code quality setup"
+	case OpFetchLabels:
+		return "fetch labels"
 	case OpCreateLabel, OpUpdateLabel:
 		return labelOperationText(o.Kind, o.Label)
 	case OpListRulesets:
@@ -207,6 +212,10 @@ func (o Operation) String() string {
 		return "fetch ruleset"
 	case OpSetRuleset:
 		return "set ruleset"
+	case OpResolveRulesetApp:
+		return "resolve ruleset app"
+	case OpResolveRulesetTeam:
+		return "resolve ruleset team"
 	default:
 		return ""
 	}

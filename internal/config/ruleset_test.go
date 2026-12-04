@@ -66,7 +66,34 @@ func TestValidateRuleset(t *testing.T) {
 		{name: "duplicate actors", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{actor("RepositoryRole", new(5), "always"), actor("RepositoryRole", new(5), "exempt")}}, wantErr: `ruleset.bypass_actors[1]: duplicate bypass actor RepositoryRole:5`},
 		{name: "duplicate deploy keys", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{actor("DeployKey", nil, "always"), actor("DeployKey", nil, "always")}}, wantErr: `ruleset.bypass_actors[1]: duplicate bypass actor DeployKey`},
 		{name: "same id different type", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{actor("RepositoryRole", new(5), "always"), actor("Team", new(5), "always")}}},
-		{name: "actor unknown key", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Extra: map[string]any{"role": "admin"}}}}, wantErr: `unrecognised ruleset.bypass_actors[0] setting "role" in config; valid settings: actor_id, actor_type, bypass_mode`},
+		{name: "actor unknown key", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Extra: map[string]any{"user": "octocat"}}}}, wantErr: `unrecognised ruleset.bypass_actors[0] setting "user" in config; valid settings: actor_id, actor_type, app, bypass_mode, role, team`},
+		{name: "shorthand actors valid", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{
+			{Role: new("maintain"), BypassMode: new("always")},
+			{Role: new("write"), BypassMode: new("pull_request")},
+			{Role: new("admin"), BypassMode: new("exempt")},
+			{App: new("dependabot"), BypassMode: new("pull_request")},
+			{Team: new("core-maintainers"), BypassMode: new("always")},
+		}}},
+		{name: "actor missing identifier", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0]: must specify one of actor_type, role, app, or team`},
+		{name: "shorthand without mode", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Role: new("admin")}}}, wantErr: `ruleset.bypass_actors[0]: bypass_mode must not be empty`},
+		{name: "shorthand with actor_type", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Role: new("admin"), ActorType: new("RepositoryRole"), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0]: role, app, and team cannot be combined with actor_type or actor_id`},
+		{name: "shorthand with actor_id", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{App: new("dependabot"), ActorID: new(1), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0]: role, app, and team cannot be combined with actor_type or actor_id`},
+		{name: "multiple shorthands", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Role: new("admin"), Team: new("core"), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0]: role, app, and team are mutually exclusive`},
+		{name: "unknown role", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Role: new("owner"), BypassMode: new("always")}}}, wantErr: `invalid ruleset.bypass_actors[0].role "owner"; must be "maintain", "write", or "admin"`},
+		{name: "app slug empty", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{App: new(""), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].app must not be empty`},
+		{name: "app slug dot", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{App: new("."), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].app "." must not be a dot segment`},
+		{name: "team slug dotdot", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Team: new(".."), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].team ".." must not be a dot segment`},
+		{name: "app slug control char", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{App: new("bot\x1b"), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].app "bot\x1b" contains control characters`},
+		{name: "team slug whitespace", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Team: new("core team"), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].team "core team" must not contain whitespace`},
+		{name: "app slug slash", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{App: new("a/b"), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].app "a/b" must not contain path or URL delimiters`},
+		{name: "team slug backslash", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Team: new(`a\b`), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].team "a\\b" must not contain path or URL delimiters`},
+		{name: "app slug query", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{App: new("bot?x=1"), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].app "bot?x=1" must not contain path or URL delimiters`},
+		{name: "team slug fragment", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Team: new("core#1"), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].team "core#1" must not contain path or URL delimiters`},
+		{name: "app slug percent", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{App: new("bot%20"), BypassMode: new("always")}}}, wantErr: `ruleset.bypass_actors[0].app "bot%20" must not contain path or URL delimiters`},
+		{name: "duplicate role and numeric role", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Role: new("admin"), BypassMode: new("always")}, actor("RepositoryRole", new(5), "exempt")}}, wantErr: `ruleset.bypass_actors[1]: duplicate bypass actor RepositoryRole:5`},
+		{name: "duplicate numeric role and role", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{actor("RepositoryRole", new(5), "always"), {Role: new("admin"), BypassMode: new("exempt")}}}, wantErr: `ruleset.bypass_actors[1]: duplicate bypass actor RepositoryRole:5`},
+		{name: "duplicate app slug", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{App: new("dependabot"), BypassMode: new("always")}, {App: new("dependabot"), BypassMode: new("pull_request")}}}, wantErr: `ruleset.bypass_actors[1]: duplicate bypass actor app:dependabot`},
+		{name: "duplicate team slug", section: &model.RulesetSettings{BypassActors: &[]model.RulesetBypassActor{{Team: new("core"), BypassMode: new("always")}, {Team: new("core"), BypassMode: new("exempt")}}}, wantErr: `ruleset.bypass_actors[1]: duplicate bypass actor team:core`},
 		{name: "conditions unknown key", section: &model.RulesetSettings{Conditions: &model.RulesetConditions{Extra: map[string]any{"repository_name": nil}}}, wantErr: `unrecognised ruleset.conditions setting "repository_name" in config; valid settings: ref_name`},
 		{name: "ref_name unknown key", section: &model.RulesetSettings{Conditions: &model.RulesetConditions{RefName: &model.RulesetRefName{Extra: map[string]any{"branches": nil}}}}, wantErr: `unrecognised ruleset.conditions.ref_name setting "branches" in config; valid settings: exclude, include`},
 		{name: "include empty list", section: &model.RulesetSettings{Conditions: refName(&[]string{}, nil)}, wantErr: `ruleset.conditions.ref_name.include must contain at least one entry`},
@@ -536,12 +563,35 @@ func TestWriteRulesetSection(t *testing.T) {
 func TestWriteRulesetRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := defaultConfig(t).Ruleset
-	(*want.BypassActors) = append(*want.BypassActors, actor("DeployKey", nil, "exempt"))
+	(*want.BypassActors) = append(*want.BypassActors,
+		actor("DeployKey", nil, "exempt"),
+		model.RulesetBypassActor{Role: new("maintain"), BypassMode: new("always")},
+		model.RulesetBypassActor{App: new("dependabot"), BypassMode: new("pull_request")},
+		model.RulesetBypassActor{Team: new("core-maintainers"), BypassMode: new("exempt")},
+	)
 	*want.Conditions.RefName.Exclude = []string{"refs/heads/wip/*", "~release"}
 	*want.Rules.RequiredStatusChecks.Parameters.RequiredStatusChecks = []model.RulesetStatusCheck{{Context: "Sentinel 👁️"}, {Context: "lint", IntegrationID: new(15368)}}
 	*want.Rules.CodeScanning.Parameters.CodeScanningTools = []model.RulesetCodeScanningTool{codeQLTool(), {Tool: "Sentinel 👁️", AlertsThreshold: "all", SecurityAlertsThreshold: "none"}}
 	if err := Write(dir, &Config{License: "none", Ruleset: want}, "2026-03-02", "Refitted"); err != nil {
 		t.Fatalf("Write() error: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".tailor.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRendered := "    - actor_id: 5\n" +
+		"      actor_type: RepositoryRole\n" +
+		"      bypass_mode: always\n" +
+		"    - actor_type: DeployKey\n" +
+		"      bypass_mode: exempt\n" +
+		"    - role: maintain\n" +
+		"      bypass_mode: always\n" +
+		"    - app: dependabot\n" +
+		"      bypass_mode: pull_request\n" +
+		"    - team: core-maintainers\n" +
+		"      bypass_mode: exempt\n"
+	if !strings.Contains(string(data), wantRendered) {
+		t.Errorf("written config missing expected bypass_actors:\n%s", data)
 	}
 	loaded, err := Load(dir)
 	if err != nil {

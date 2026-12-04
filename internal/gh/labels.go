@@ -29,7 +29,7 @@ func ReadLabels(client *api.RESTClient, owner, repo string) ([]model.LabelEntry,
 		path := fmt.Sprintf("repos/%s/%s/labels?per_page=100&page=%d", owner, repo, page)
 		resp, err := client.RequestWithContext(context.Background(), http.MethodGet, path, nil)
 		if err != nil {
-			return nil, fmt.Errorf("fetching labels page %d: %w", page, boundedHTTPError(err))
+			return nil, fmt.Errorf("fetching labels page %d: %w", page, classifyHTTPError(boundedHTTPError(err), Op(OpFetchLabels)))
 		}
 
 		body, err := io.ReadAll(resp.Body)

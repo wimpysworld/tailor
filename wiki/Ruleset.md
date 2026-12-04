@@ -20,7 +20,7 @@ Default merging fills missing fields and preserves explicit values. When default
 | Field | Type | Description |
 |-------|------|-------------|
 | `enforcement` | string | `active` or `disabled`. `disabled` keeps the ruleset on GitHub, and GitHub ignores it. `evaluate` is Enterprise only and is rejected |
-| `bypass_actors` | list | Complete set of bypass actors. Each entry has `actor_id` (integer), `actor_type` (`RepositoryRole`, `Team`, `User`, `Integration`, or `DeployKey`), and `bypass_mode` (`always`, `pull_request`, or `exempt`). `actor_id` is null for `DeployKey`. `RepositoryRole` ids are `2` maintain, `4` write, `5` admin. An empty list means no bypass |
+| `bypass_actors` | list | Complete set of bypass actors. Each entry requires `bypass_mode` (`always`, `pull_request`, or `exempt`) and either one shorthand key (`role`, `app`, or `team`) or explicit `actor_type` (`RepositoryRole`, `Team`, `User`, `Integration`, or `DeployKey`) with `actor_id` (absent or null for `DeployKey`). An empty list means no bypass. See [Bypass actors](#bypass-actors) |
 | `conditions.ref_name.include` | string[] | Branch names, `refs/heads/` fnmatch patterns, `~DEFAULT_BRANCH`, or `~ALL`. At least one entry |
 | `conditions.ref_name.exclude` | string[] | Branch names or `refs/heads/` fnmatch patterns. `~DEFAULT_BRANCH` and `~ALL` are rejected |
 | `rules.creation` | bool | Restrict creations |
@@ -36,6 +36,37 @@ Default merging fills missing fields and preserves explicit values. When default
 | `rules.code_scanning.enabled` | bool | Require code scanning results before merging. At least one tool when `true` |
 | `rules.code_scanning.parameters` | object | `code_scanning_tools`, a list of `tool` (tool name as GitHub shows it, for example `CodeQL`, not empty, unique), `alerts_threshold` (`none`, `errors`, `errors_and_warnings`, or `all`), and `security_alerts_threshold` (`none`, `critical`, `high_or_higher`, `medium_or_higher`, or `all`). All three keys are required per entry |
 
+## Bypass actors
+
+Each `bypass_actors` entry requires `bypass_mode` (`always`, `pull_request`, or `exempt`) and one identifier form: either a shorthand key (`role`, `app`, or `team`) or explicit `actor_type` and `actor_id`. `role`, `app`, and `team` are mutually exclusive with each other and cannot be combined with `actor_type` or `actor_id`. `DeployKey` rejects `actor_id` and `bypass_mode: pull_request`.
+
+| Form | Accepted values | Resolution |
+|------|-----------------|------------|
+| `role` | `maintain` (`2`), `write` (`4`), `admin` (`5`) | Maps locally to `RepositoryRole` with no API call |
+| `app` | Public GitHub App slug, for example `dependabot` | Resolves via `GET /apps/{app_slug}` to `Integration` |
+| `team` | Organisation team slug, for example `maintainers` | Resolves via `GET /orgs/{owner}/teams/{team_slug}` to `Team` |
+| `actor_type` + `actor_id` | `RepositoryRole`, `Team`, `User`, `Integration`, or `DeployKey` (no `actor_id`) | Sent as declared with no lookup call |
+
+```yaml
+ruleset:
+  bypass_actors:
+    - role: admin
+      bypass_mode: always
+    - app: dependabot
+      bypass_mode: pull_request
+    - team: maintainers
+      bypass_mode: always
+    - actor_type: Integration
+      actor_id: 123456
+      bypass_mode: always
+```
+
+Generated defaults keep the numeric `RepositoryRole` entry (`actor_id: 5`), and Tailor preserves any `role`, `app`, or `team` entries you write when it rewrites `.tailor.yml`. During `baste` and `alter`, Tailor resolves shorthands in memory before comparing against GitHub or writing the ruleset, so shorthands cause no false diffs and do not rewrite your config to numeric IDs.
+
+`app` and `team` slugs must be non-empty, must not be `.` or `..`, and must not contain control characters, whitespace, or `/`, `\`, `?`, `#`, `%`. Tailor rejects duplicate bypass actors before API calls, including a `role` entry that duplicates an explicit `RepositoryRole` entry with the same numeric ID (for example `role: admin` alongside `actor_type: RepositoryRole` and `actor_id: 5`). After resolving `app` and `team` slugs, Tailor rejects any duplicate canonical `(actor_type, actor_id)` entry before writing the ruleset.
+
+The `app` lookup (`GET /apps/{app_slug}`) works for public GitHub Apps. Private apps cannot be resolved by slug, so configure them with explicit `actor_type: Integration` and their numeric `actor_id`. The `team` lookup (`GET /orgs/{owner}/teams/{team_slug}`) uses the repository owner, works only on organisation repositories, and requires a token with organisation team read access (the classic `read:org` scope or fine-grained organisation Members read permission).
+
 ## Required checks
 
 Each key in the `rules` map is a GitHub rule type. The `enabled` key on `pull_request`, `required_status_checks`, and `code_scanning` is Tailor's own, because these three rules carry parameters that stay in the config while the rule is off. `required_status_checks` is off by default with an empty list, because a required check that never reports blocks every merge. Enable it per repository and name an aggregating job, for example one that depends on every other job and fails when any of them failed.
@@ -48,4 +79,4 @@ Turning the gate on is a one-line change to `enabled`. Tailor does not cross-che
 
 ## Conflicts and access errors
 
-GitHub blocks a merge when the ruleset allows a method that the repository disables. When `allowed_merge_methods` names a method whose `repository` setting is `false` in the same config, Tailor shows `warning: ruleset allows <method> merging but repository.<field> is false` and continues without changing either value. When rulesets are not available to the repository, Tailor reports `would skip (not available)`. When the token lacks write access to the ruleset, Tailor reports `would skip (insufficient scope)`. When GitHub rejects the ruleset body, Tailor stops with the API error.
+GitHub blocks a merge when the ruleset allows a method that the repository disables. When `allowed_merge_methods` names a method whose `repository` setting is `false` in the same config, Tailor shows `warning: ruleset allows <method> merging but repository.<field> is false` and continues without changing either value. When rulesets are not available to the repository, Tailor reports `would skip (not available)`. When the token lacks write access to the ruleset, Tailor reports `would skip (insufficient scope)`. Shorthand `app` and `team` lookups run only after Tailor reads the live ruleset, so those ruleset skips happen without calling the lookup endpoints. Any shorthand lookup failure (`404` for an unknown slug or `team` on a personal repository, `403` for missing organisation read permission, a server error, or an invalid ID) stops the command as a hard error rather than skipping. When GitHub rejects the ruleset body, Tailor stops with the API error.
