@@ -1240,6 +1240,82 @@ func TestFitImportAllActionsBlockedOmitsSection(t *testing.T) {
 	}
 }
 
+func TestFitImportOmittedSections(t *testing.T) {
+	tests := []struct {
+		name        string
+		endpoint    string
+		handler     http.HandlerFunc
+		wantWarning string
+		checkOmit   func(*testing.T, *config.Config)
+	}{
+		{
+			name:     "variables 403 insufficient scope",
+			endpoint: "/repos/octocat/my-project/actions/variables",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"message":"Resource not accessible"}`)
+			},
+			wantWarning: "fetch variables: insufficient scope",
+			checkOmit: func(t *testing.T, cfg *config.Config) {
+				t.Helper()
+				if cfg.Variables != nil {
+					t.Fatalf("cfg.Variables = %+v, want nil when variables read is scope-blocked", cfg.Variables)
+				}
+			},
+		},
+		{
+			name:     "variables 404 insufficient scope",
+			endpoint: "/repos/octocat/my-project/actions/variables",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprint(w, `{"message":"Not Found"}`)
+			},
+			wantWarning: "fetch variables: insufficient scope",
+			checkOmit: func(t *testing.T, cfg *config.Config) {
+				t.Helper()
+				if cfg.Variables != nil {
+					t.Fatalf("cfg.Variables = %+v, want nil when variables read returns 404", cfg.Variables)
+				}
+			},
+		},
+		{
+			name:     "absent Tailor ruleset",
+			endpoint: "/repos/octocat/my-project/rulesets",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `[]`)
+			},
+			wantWarning: "ruleset: no Tailor ruleset found, omitted",
+			checkOmit: func(t *testing.T, cfg *config.Config) {
+				t.Helper()
+				if cfg.Ruleset != nil {
+					t.Fatalf("cfg.Ruleset = %+v, want nil when Tailor ruleset is absent", cfg.Ruleset)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeImportAPI(t, map[string]http.HandlerFunc{tt.endpoint: tt.handler})
+
+			dir := t.TempDir()
+			var stdout, stderr strings.Builder
+			if code := run([]string{"fit", dir, "--import"}, &stdout, &stderr); code != 0 {
+				t.Fatalf("fit --import = %d, stderr: %s", code, stderr.String())
+			}
+			warningLines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+			if len(warningLines) != 1 || !strings.HasPrefix(warningLines[0], "warning: ") || !strings.Contains(warningLines[0], tt.wantWarning) {
+				t.Fatalf("stderr = %q, want one warning containing %q", stderr.String(), tt.wantWarning)
+			}
+			cfg, err := config.Load(dir)
+			if err != nil {
+				t.Fatalf("config.Load() error: %v", err)
+			}
+			tt.checkOmit(t, cfg)
+		})
+	}
+}
+
 func TestFitImportHardErrorsDoNotWriteConfig(t *testing.T) {
 	tests := []struct {
 		name     string
