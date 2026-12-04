@@ -175,7 +175,7 @@ Before both `--dry-run` and apply, `revert` re-reads live GitHub state. `--dry-r
 Safe restoration rules and limits:
 
 - **Security prerequisites**: disables `automated_security_fixes_enabled` before `vulnerability_alerts_enabled`, and disables `secret_scanning_push_protection` and `secret_scanning_non_provider_patterns` before `secret_scanning`.
-- **Immutable releases**: skips owner-enforced enablement as `preserved`. When disabling `immutable_releases`, `revert` warns that disabling the setting does not unlock already-published releases.
+- **Immutable releases**: skips disabling `immutable_releases` when enforced by the repository owner, without emitting a warning. Default output classifies it as preserved with the reason `enforced by owner`, and `--format=plain` reports `would skip (enforced by owner)`. Otherwise, when disabling `immutable_releases`, `revert` warns that disabling the setting does not unlock already-published releases.
 - **Transient and policy skips**: skips `409` in-progress async code scanning or Code Quality setups and `403` or insufficient-scope endpoints without crashing.
 - **Rulesets**: restores an existing `Tailor` ruleset in full. If `alter` created the `Tailor` ruleset, `revert` sets `enforcement: disabled` instead of deleting it, and never modifies other rulesets.
 - **Created labels and variables**: restores updated labels and variables, and leaves newly created labels and variables in place as `preserved` without deleting them.
