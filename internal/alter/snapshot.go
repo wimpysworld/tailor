@@ -469,7 +469,7 @@ func captureRepoField(dst *repositorySnapshot, live *model.RepositorySettings, f
 	case "has_issues":
 		return capturePtr(&dst.HasIssues, live.HasIssues)
 	case "pull_request_creation_policy":
-		return capturePtr(&dst.PullRequestCreationPolicy, live.PullRequestCreationPolicy)
+		return captureNonEmptyStringPtr(&dst.PullRequestCreationPolicy, live.PullRequestCreationPolicy)
 	case "allow_merge_commit":
 		return capturePtr(&dst.AllowMergeCommit, live.AllowMergeCommit)
 	case "allow_squash_merge":
@@ -477,13 +477,13 @@ func captureRepoField(dst *repositorySnapshot, live *model.RepositorySettings, f
 	case "allow_rebase_merge":
 		return capturePtr(&dst.AllowRebaseMerge, live.AllowRebaseMerge)
 	case "squash_merge_commit_title":
-		return capturePtr(&dst.SquashMergeCommitTitle, live.SquashMergeCommitTitle)
+		return captureNonEmptyStringPtr(&dst.SquashMergeCommitTitle, live.SquashMergeCommitTitle)
 	case "squash_merge_commit_message":
-		return capturePtr(&dst.SquashMergeCommitMessage, live.SquashMergeCommitMessage)
+		return captureNonEmptyStringPtr(&dst.SquashMergeCommitMessage, live.SquashMergeCommitMessage)
 	case "merge_commit_title":
-		return capturePtr(&dst.MergeCommitTitle, live.MergeCommitTitle)
+		return captureNonEmptyStringPtr(&dst.MergeCommitTitle, live.MergeCommitTitle)
 	case "merge_commit_message":
-		return capturePtr(&dst.MergeCommitMessage, live.MergeCommitMessage)
+		return captureNonEmptyStringPtr(&dst.MergeCommitMessage, live.MergeCommitMessage)
 	case "delete_branch_on_merge":
 		return capturePtr(&dst.DeleteBranchOnMerge, live.DeleteBranchOnMerge)
 	case "allow_update_branch":
@@ -501,15 +501,15 @@ func captureRepoField(dst *repositorySnapshot, live *model.RepositorySettings, f
 	case "topics":
 		return captureStringSlice(&dst.Topics, live.Topics)
 	case "default_workflow_permissions":
-		return capturePtr(&dst.DefaultWorkflowPermissions, live.DefaultWorkflowPermissions)
+		return captureNonEmptyStringPtr(&dst.DefaultWorkflowPermissions, live.DefaultWorkflowPermissions)
 	case "can_approve_pull_request_reviews":
 		return capturePtr(&dst.CanApprovePullRequestReviews, live.CanApprovePullRequestReviews)
 	case "secret_scanning":
-		return capturePtr(&dst.SecretScanning, live.SecretScanning)
+		return captureNonEmptyStringPtr(&dst.SecretScanning, live.SecretScanning)
 	case "secret_scanning_push_protection":
-		return capturePtr(&dst.SecretScanningPushProtection, live.SecretScanningPushProtection)
+		return captureNonEmptyStringPtr(&dst.SecretScanningPushProtection, live.SecretScanningPushProtection)
 	case "secret_scanning_non_provider_patterns":
-		return capturePtr(&dst.SecretScanningNonProviderPatterns, live.SecretScanningNonProviderPatterns)
+		return captureNonEmptyStringPtr(&dst.SecretScanningNonProviderPatterns, live.SecretScanningNonProviderPatterns)
 	default:
 		return false
 	}
@@ -874,6 +874,13 @@ func capturePtr[T any](dst **T, src *T) bool {
 	return true
 }
 
+func captureNonEmptyStringPtr(dst **string, src *string) bool {
+	if src == nil || *src == "" {
+		return false
+	}
+	return capturePtr(dst, src)
+}
+
 func captureStringSlice(dst **[]string, src *[]string) bool {
 	if *dst != nil || src == nil {
 		return false
@@ -888,6 +895,13 @@ func clonePtr[T any](src *T) *T {
 	}
 	v := *src
 	return &v
+}
+
+func cloneNonEmptyStringPtr(src *string) *string {
+	if src == nil || *src == "" {
+		return nil
+	}
+	return clonePtr(src)
 }
 
 func cloneStringSlice(src *[]string) *[]string {

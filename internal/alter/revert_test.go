@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wimpysworld/tailor/internal/config"
 	"github.com/wimpysworld/tailor/internal/gh"
 	"github.com/wimpysworld/tailor/internal/ghfake"
+	"github.com/wimpysworld/tailor/internal/model"
 	"github.com/wimpysworld/tailor/internal/output"
 	"github.com/wimpysworld/tailor/internal/testutil"
 )
@@ -1086,6 +1088,233 @@ func TestRevertSetupEmptyLanguages(t *testing.T) {
 			if !strings.Contains(report.Plain, want) {
 				t.Errorf("Plain output missing %q:\n%s", want, report.Plain)
 			}
+		}
+	})
+}
+
+func TestRevertSkipsEmptyRepoEnumSentinels(t *testing.T) {
+	t.Run("alter omits empty enum sentinels from snapshot while keeping empty description and homepage", func(t *testing.T) {
+		dir, _, _ := snapshotTestRepo(t)
+		ghfake.FakeRepo(t, "acme", "widget")
+
+		altered := false
+		var revertRequests []recordedRequest
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bodyBytes, _ := io.ReadAll(r.Body)
+			if altered {
+				revertRequests = append(revertRequests, recordedRequest{
+					Method: r.Method,
+					Path:   r.URL.Path,
+					Body:   string(bodyBytes),
+				})
+			}
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/user":
+				fmt.Fprint(w, `{"login":"octocat"}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget":
+				if !altered {
+					fmt.Fprint(w, `{
+						"private": false,
+						"description": "",
+						"homepage": "",
+						"permissions": {"admin": true},
+						"security_and_analysis": {
+							"secret_scanning": {"status": ""},
+							"secret_scanning_push_protection": {"status": ""},
+							"secret_scanning_non_provider_patterns": {"status": ""}
+						}
+					}`)
+				} else {
+					fmt.Fprint(w, `{
+						"private": false,
+						"description": "New description",
+						"homepage": "https://new.example.com",
+						"pull_request_creation_policy": "collaborators_only",
+						"squash_merge_commit_title": "PR_TITLE",
+						"squash_merge_commit_message": "PR_BODY",
+						"merge_commit_title": "PR_TITLE",
+						"merge_commit_message": "PR_BODY",
+						"permissions": {"admin": true},
+						"security_and_analysis": {
+							"secret_scanning": {"status": "enabled"},
+							"secret_scanning_push_protection": {"status": "enabled"},
+							"secret_scanning_non_provider_patterns": {"status": "enabled"}
+						}
+					}`)
+				}
+			case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widget":
+				fmt.Fprint(w, `{}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/actions/permissions/workflow":
+				if !altered {
+					fmt.Fprint(w, `{"default_workflow_permissions":"","can_approve_pull_request_reviews":false}`)
+				} else {
+					fmt.Fprint(w, `{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}`)
+				}
+			case r.Method == http.MethodPut && r.URL.Path == "/repos/acme/widget/actions/permissions/workflow":
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/private-vulnerability-reporting":
+				fmt.Fprint(w, `{"enabled":false}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/vulnerability-alerts":
+				w.WriteHeader(http.StatusNotFound)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/automated-security-fixes":
+				w.WriteHeader(http.StatusNotFound)
+			default:
+				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+		client := testutil.NewTestClient(t, server)
+
+		cfg := &config.Config{
+			Repository: &model.RepositorySettings{
+				Description:                       new("New description"),
+				Homepage:                          new("https://new.example.com"),
+				PullRequestCreationPolicy:         new("collaborators_only"),
+				SquashMergeCommitTitle:            new("PR_TITLE"),
+				SquashMergeCommitMessage:          new("PR_BODY"),
+				MergeCommitTitle:                  new("PR_TITLE"),
+				MergeCommitMessage:                new("PR_BODY"),
+				DefaultWorkflowPermissions:        new("read"),
+				SecretScanning:                    new("enabled"),
+				SecretScanningPushProtection:      new("enabled"),
+				SecretScanningNonProviderPatterns: new("enabled"),
+			},
+		}
+		if _, err := Execute(cfg, dir, Apply, client, nil, Options{}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		snap, err := loadAPISnapshot(dir, "", "acme", "widget")
+		if err != nil {
+			t.Fatalf("loadAPISnapshot: %v", err)
+		}
+		if snap.Repository == nil {
+			t.Fatal("Repository snapshot is nil")
+		}
+		if snap.Repository.Description == nil || *snap.Repository.Description != "" {
+			t.Fatalf("Description = %v, want empty string", snap.Repository.Description)
+		}
+		if snap.Repository.Homepage == nil || *snap.Repository.Homepage != "" {
+			t.Fatalf("Homepage = %v, want empty string", snap.Repository.Homepage)
+		}
+		for name, ptr := range map[string]*string{
+			"pull_request_creation_policy":          snap.Repository.PullRequestCreationPolicy,
+			"squash_merge_commit_title":             snap.Repository.SquashMergeCommitTitle,
+			"squash_merge_commit_message":           snap.Repository.SquashMergeCommitMessage,
+			"merge_commit_title":                    snap.Repository.MergeCommitTitle,
+			"merge_commit_message":                  snap.Repository.MergeCommitMessage,
+			"default_workflow_permissions":          snap.Repository.DefaultWorkflowPermissions,
+			"secret_scanning":                       snap.Repository.SecretScanning,
+			"secret_scanning_push_protection":       snap.Repository.SecretScanningPushProtection,
+			"secret_scanning_non_provider_patterns": snap.Repository.SecretScanningNonProviderPatterns,
+		} {
+			if ptr != nil {
+				t.Errorf("snapshot captured empty sentinel for %s: %q", name, *ptr)
+			}
+		}
+
+		altered = true
+		if _, err := Revert(dir, Apply, client, nil, Options{}); err != nil {
+			t.Fatalf("Revert: %v", err)
+		}
+
+		var patchBodies []map[string]any
+		for _, req := range revertRequests {
+			if req.Method == http.MethodPut && req.Path == "/repos/acme/widget/actions/permissions/workflow" {
+				t.Fatalf("unexpected workflow permissions PUT during revert: %s", req.Body)
+			}
+			if req.Method == http.MethodPatch && req.Path == "/repos/acme/widget" {
+				patchBodies = append(patchBodies, decodeJSONMap(t, req.Body))
+			}
+		}
+		if len(patchBodies) != 1 {
+			t.Fatalf("repo PATCH count = %d, want 1: %+v", len(patchBodies), patchBodies)
+		}
+		if len(patchBodies[0]) != 2 || patchBodies[0]["description"] != "" || patchBodies[0]["homepage"] != "" {
+			t.Fatalf("repo PATCH = %v, want only empty description and homepage", patchBodies[0])
+		}
+	})
+
+	t.Run("revert ignores empty enum strings in existing snapshot while restoring empty description and homepage", func(t *testing.T) {
+		dir, _, _ := snapshotTestRepo(t)
+		ghfake.FakeRepo(t, "acme", "widget")
+		writeCustomSnapshot(t, dir, apiSnapshot{
+			Repository: &repositorySnapshot{
+				Description:                       new(""),
+				Homepage:                          new(""),
+				PullRequestCreationPolicy:         new(""),
+				SquashMergeCommitTitle:            new(""),
+				SquashMergeCommitMessage:          new(""),
+				MergeCommitTitle:                  new(""),
+				MergeCommitMessage:                new(""),
+				DefaultWorkflowPermissions:        new(""),
+				SecretScanning:                    new(""),
+				SecretScanningPushProtection:      new(""),
+				SecretScanningNonProviderPatterns: new(""),
+			},
+		})
+
+		var requests []recordedRequest
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bodyBytes, _ := io.ReadAll(r.Body)
+			requests = append(requests, recordedRequest{
+				Method: r.Method,
+				Path:   r.URL.Path,
+				Body:   string(bodyBytes),
+			})
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget":
+				fmt.Fprint(w, `{
+					"private": false,
+					"description": "Current description",
+					"homepage": "https://current.example.com",
+					"pull_request_creation_policy": "collaborators_only",
+					"squash_merge_commit_title": "PR_TITLE",
+					"squash_merge_commit_message": "PR_BODY",
+					"merge_commit_title": "PR_TITLE",
+					"merge_commit_message": "PR_BODY",
+					"permissions": {"admin": true},
+					"security_and_analysis": {
+						"secret_scanning": {"status": "enabled"},
+						"secret_scanning_push_protection": {"status": "enabled"},
+						"secret_scanning_non_provider_patterns": {"status": "enabled"}
+					}
+				}`)
+			case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widget":
+				fmt.Fprint(w, `{}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/actions/permissions/workflow":
+				fmt.Fprint(w, `{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/private-vulnerability-reporting":
+				fmt.Fprint(w, `{"enabled":false}`)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/vulnerability-alerts":
+				w.WriteHeader(http.StatusNotFound)
+			case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/automated-security-fixes":
+				w.WriteHeader(http.StatusNotFound)
+			default:
+				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		if _, err := Revert(dir, Apply, testutil.NewTestClient(t, server), nil, Options{}); err != nil {
+			t.Fatalf("Revert: %v", err)
+		}
+
+		var patchBodies []map[string]any
+		for _, req := range requests {
+			if req.Method == http.MethodPatch && req.Path == "/repos/acme/widget" {
+				patchBodies = append(patchBodies, decodeJSONMap(t, req.Body))
+			}
+		}
+		if len(patchBodies) != 1 {
+			t.Fatalf("repo PATCH count = %d, want 1: %+v", len(patchBodies), patchBodies)
+		}
+		if len(patchBodies[0]) != 2 || patchBodies[0]["description"] != "" || patchBodies[0]["homepage"] != "" {
+			t.Fatalf("repo PATCH = %v, want only empty description and homepage", patchBodies[0])
 		}
 	})
 }
