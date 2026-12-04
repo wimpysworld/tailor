@@ -504,8 +504,9 @@ func TestResolveRulesetAppAndTeam(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var gotPath string
+			var gotMethod, gotPath string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod = r.Method
 				gotPath = r.URL.EscapedPath()
 				for k, v := range tt.headers {
 					w.Header().Set(k, v)
@@ -527,6 +528,9 @@ func TestResolveRulesetAppAndTeam(t *testing.T) {
 				id, err = ResolveRulesetApp(client, tt.slug)
 			}
 
+			if gotMethod != http.MethodGet {
+				t.Errorf("request method = %q, want %q", gotMethod, http.MethodGet)
+			}
 			if gotPath != tt.wantPath {
 				t.Errorf("request path = %q, want %q", gotPath, tt.wantPath)
 			}
