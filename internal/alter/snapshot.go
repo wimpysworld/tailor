@@ -343,12 +343,26 @@ type apiSnapshotRecorder struct {
 }
 
 func initAPISnapshotRecorder(dir, host, owner, name string) (*apiSnapshotRecorder, error) {
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
+	raw, err := filepath.Abs(dir)
+	if err != nil {
 		return nil, err
 	}
-	return newAPISnapshotRecorder(dir, host, owner, name)
+	cur, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		if _, err := os.Lstat(filepath.Join(cur, ".git")); err == nil {
+			return newAPISnapshotRecorder(dir, host, owner, name)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return nil, nil
+		}
+		cur = parent
+	}
 }
 
 func newAPISnapshotRecorder(dir, host, owner, name string) (*apiSnapshotRecorder, error) {

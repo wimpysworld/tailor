@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -3085,5 +3086,35 @@ swatches:
 	}
 	if _, err := os.Lstat(filepath.Join(tc.Dir, remaining)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("retired workflow exists after retry: %v", err)
+	}
+}
+
+func TestAlterRunSubdirectoryOfGitRepoFailsBeforeRemoteWrite(t *testing.T) {
+	configYAML := `license: none
+repository:
+  description: "updated"
+swatches: []
+`
+	tc := setupAlterTest(t, configYAML, WithRepoSettings(repoJSON{Description: "original"}))
+	initCmd := exec.CommandContext(t.Context(), "git", "init", "--quiet", tc.Dir)
+	if out, err := initCmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+
+	sub := filepath.Join(tc.Dir, "nested", "subdir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, ".tailor.yml"), []byte(configYAML), 0o644); err != nil {
+		t.Fatalf("writing subdir .tailor.yml: %v", err)
+	}
+
+	cfg := loadTestConfig(t, sub)
+	err := runAlterExpectError(t, cfg, sub, tc.Client)
+	if !strings.Contains(err.Error(), "snapshot storage requires the Git worktree root") {
+		t.Errorf("error = %q, want worktree root error", err)
+	}
+	if calls := tc.MutatingCalls(); len(calls) != 0 {
+		t.Errorf("subdirectory alter made mutating API calls: %v", calls)
 	}
 }
