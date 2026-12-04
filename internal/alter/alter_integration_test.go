@@ -3096,7 +3096,9 @@ repository:
 swatches: []
 `
 	tc := setupAlterTest(t, configYAML, WithRepoSettings(repoJSON{Description: "original"}))
-	initCmd := exec.CommandContext(t.Context(), "git", "init", "--quiet", tc.Dir)
+	initCmd := exec.CommandContext(t.Context(), "git", "init", "--quiet")
+	initCmd.Dir = tc.Dir
+	initCmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	if out, err := initCmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
