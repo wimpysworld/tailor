@@ -765,3 +765,68 @@ func TestWikiImportLinkedWorktree(t *testing.T) {
 		t.Fatal("visible backups")
 	}
 }
+
+func TestWikiGitDirectoryFileValidation(t *testing.T) {
+	t.Run("missing gitdir returns resolution error", func(t *testing.T) {
+		dir := t.TempDir()
+		missing := filepath.Join(t.TempDir(), "missing-gitdir")
+		wikiTestWrite(t, dir, ".git", "gitdir: "+missing+"\n")
+		_, _, err := wikiGitDirectory(dir)
+		if !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("err = %v, want wrapped fs.ErrNotExist without symlink message", err)
+		}
+	})
+
+	t.Run("shared ancestor symlink allows linked worktree and rejects nested symlinks", func(t *testing.T) {
+		base, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		realRoot := filepath.Join(base, "private_var")
+		aliasRoot := filepath.Join(base, "var")
+		if err := os.MkdirAll(realRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		managedSymlinkOrSkip(t, realRoot, aliasRoot)
+
+		mainDir := filepath.Join(realRoot, "repo")
+		if err := os.MkdirAll(mainDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		wikiImportGit(t, mainDir, "init", "-b", "main")
+		wikiTestWrite(t, mainDir, "README.md", "project")
+		wikiImportGit(t, mainDir, "add", "README.md")
+		wikiImportGit(t, mainDir, "commit", "-m", "initial")
+
+		linkedReal := filepath.Join(realRoot, "linked")
+		wikiImportGit(t, mainDir, "worktree", "add", "-b", "linked", linkedReal)
+		aliasedGitDir := filepath.Join(aliasRoot, "repo", ".git", "worktrees", "linked")
+		wikiTestWrite(t, linkedReal, ".git", "gitdir: "+aliasedGitDir+"\n")
+
+		gitDir, project, err := wikiGitDirectory(filepath.Join(aliasRoot, "linked"))
+		if err != nil {
+			t.Fatalf("shared ancestor linked worktree rejected: %v", err)
+		}
+		wantGitDir := filepath.Join(mainDir, ".git", "worktrees", "linked")
+		if gitDir != wantGitDir || project != linkedReal {
+			t.Fatalf("got (%q, %q), want (%q, %q)", gitDir, project, wantGitDir, linkedReal)
+		}
+
+		// Calling via the real path means the alias prefix is not shared with dir, so reject it.
+		if _, _, err := wikiGitDirectory(linkedReal); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("unshared alias err = %v, want symlink error", err)
+		}
+
+		// A symlink below the shared ancestor alias must still be rejected.
+		evilLink := filepath.Join(realRoot, "evil-git")
+		managedSymlinkOrSkip(t, filepath.Join(mainDir, ".git"), evilLink)
+		evilWorktree := filepath.Join(realRoot, "evil-wt")
+		if err := os.MkdirAll(evilWorktree, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		wikiTestWrite(t, evilWorktree, ".git", "gitdir: "+filepath.Join(aliasRoot, "evil-git")+"\n")
+		if _, _, err := wikiGitDirectory(filepath.Join(aliasRoot, "evil-wt")); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("nested symlink err = %v, want symlink error", err)
+		}
+	})
+}

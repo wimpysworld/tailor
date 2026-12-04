@@ -43,7 +43,7 @@ For a preserved flake, adopt both the package loader and the [hook companion](Co
 
 Tailor selects a GitHub fetch remote in this order: `origin`, `github`, `upstream`, then another remote. A default set through `gh repo set-default` overrides this order.
 
-This selection applies to `fit`, `alter`, `baste`, and `docket`. `fit` checks its target directory. The other commands check the current directory.
+This selection applies to `fit`, `alter`, `baste`, `revert`, and `docket`. `fit` checks its target directory. The other commands check the current directory.
 
 In a fork clone, `origin` usually selects your fork. Check the repository with `tailor docket` before `tailor baste` and `tailor alter`.
 
@@ -110,7 +110,7 @@ Publication will use an exclusive sibling temporary file, file sync, close, rena
 
 Future `.gitignore` atomicity will cover one file only. It will not cover remote operations or the complete `alter` run. Final symlinks, linked parents, directories, special files, unreadable files, and files above 1 MiB will stop future reconciliation. See the [future contract](https://github.com/wimpysworld/tailor/blob/main/docs/design/ignore-sections.md).
 
-If a later step fails, completed local and repository changes remain. Tailor does not roll them back. Fix the reported error, then run `tailor baste` before you retry `tailor alter`.
+If a later step fails, completed local and repository changes remain. Tailor does not roll them back automatically. In a Git worktree, `alter` captures pre-apply live GitHub API values atomically to private Git metadata at `<gitDir>/tailor/api-snapshots/latest.json` before each mutating remote stage, including early `has_wiki` enablement. No-op runs, `baste`, and `alter --local-only` leave any existing snapshot untouched. Use `tailor revert --dry-run` and `tailor revert` to inspect or undo captured GitHub API changes, or fix the reported error and run `tailor baste` before retrying `tailor alter`.
 
 `alter` and `alter --recut` report a completed label after each successful change. Labels include `set`, `created`, `updated`, `removed`, `copied`, and `overwritten`. Wiki imports use `import` and `replace with backup`.
 
@@ -158,6 +158,28 @@ no change:                           CODE_OF_CONDUCT.md
 skipped:                             .envrc (first-fit, exists)
 skipped:                             .github/pull_request_template.md (mode never)
 ```
+
+## `revert`
+
+Restores GitHub repository settings captured before the last mutating `alter` run.
+
+```bash
+tailor revert --dry-run    # Preview what revert would restore without making any changes
+tailor revert              # Restore captured GitHub API settings
+```
+
+`revert` requires a valid Git worktree root, a GitHub repository remote, and GitHub authentication for that host. It loads only the single private snapshot at `<gitDir>/tailor/api-snapshots/latest.json` (`0o700` private directories, `0o600` file, `1 MiB` limit, outside the tracked working tree) and verifies that the snapshot matches the current worktree root and repository (`host`, `owner`, `name`).
+
+Before both `--dry-run` and apply, `revert` re-reads live GitHub state. `--dry-run` makes zero mutating HTTP requests. Neither `--dry-run` nor apply modifies or deletes `latest.json`, so you can re-run `revert` if a transient failure interrupts an earlier attempt.
+
+Safe restoration rules and limits:
+
+- **Security prerequisites**: disables `automated_security_fixes_enabled` before `vulnerability_alerts_enabled`, and disables `secret_scanning_push_protection` and `secret_scanning_non_provider_patterns` before `secret_scanning`.
+- **Immutable releases**: skips disabling `immutable_releases` when enforced by the repository owner, without emitting a warning. Default output classifies it as preserved with the reason `enforced by owner`, and `--format=plain` reports `would skip (enforced by owner)`. Otherwise, when disabling `immutable_releases`, `revert` warns that disabling the setting does not unlock already-published releases.
+- **Transient and policy skips**: skips `409` in-progress async code scanning or Code Quality setups and `403` or insufficient-scope endpoints without crashing.
+- **Rulesets**: restores an existing `Tailor` ruleset in full. If `alter` created the `Tailor` ruleset, `revert` sets `enforcement: disabled` instead of deleting it, and never modifies other rulesets.
+- **Created labels and variables**: restores updated labels and variables, and leaves newly created labels and variables in place as `preserved` without deleting them.
+- **Not reverted**: `revert` does not change local files, `.tailor.yml`, swatches, GitHub Wiki content, GitHub Pages, or deployment environments, and stores only the single `latest.json` snapshot.
 
 ## `docket`
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -759,7 +760,7 @@ func TestRunHelp(t *testing.T) {
 	if !strings.Contains(stdout.String(), "Bespoke project templates for GitHub repositories.") {
 		t.Errorf("stdout = %q, want description", stdout.String())
 	}
-	for _, command := range []string{"fit", "alter", "baste", "measure", "docket"} {
+	for _, command := range []string{"fit", "alter", "baste", "revert", "measure", "docket"} {
 		if !strings.Contains(stdout.String(), command) {
 			t.Errorf("stdout missing command %q", command)
 		}
@@ -923,6 +924,168 @@ func TestFitInvalidTokenFailure(t *testing.T) {
 	if _, statErr := os.Stat(dir); statErr == nil {
 		t.Error("directory was created despite invalid token")
 	}
+}
+
+func initGitTestDir(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not available")
+	}
+	dir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "git", "init", "-b", "main")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	return dir
+}
+
+// TestRunRevertCLI verifies T4: tailor revert CLI flags, auth checks, missing-snapshot error,
+// and end-to-end --dry-run and apply execution.
+func TestRunRevertCLI(t *testing.T) {
+	t.Run("help documents --dry-run", func(t *testing.T) {
+		var stdout, stderr strings.Builder
+		code := run([]string{"revert", "--help"}, &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("run() = %d, want 0; stderr: %s", code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "--dry-run") {
+			t.Errorf("revert help missing --dry-run:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("missing auth fails before loading snapshot", func(t *testing.T) {
+		ghfake.FakeAuth(t, "")
+		ghfake.FakeRepo(t, "acme", "widget")
+		dir := t.TempDir()
+		t.Chdir(dir)
+
+		var stdout, stderr strings.Builder
+		code := run([]string{"revert"}, &stdout, &stderr)
+		if code == 0 {
+			t.Fatal("expected non-zero exit without auth")
+		}
+		if !strings.Contains(stderr.String(), "tailor requires GitHub authentication") {
+			t.Errorf("stderr = %q, want missing auth message", stderr.String())
+		}
+	})
+
+	t.Run("invalid token fails during API auth verification", func(t *testing.T) {
+		ghfake.FakeAuth(t, "gho_invalid")
+		ghfake.FakeUserAPI(t, http.StatusUnauthorized, "")
+		ghfake.FakeRepo(t, "acme", "widget")
+		dir := t.TempDir()
+		t.Chdir(dir)
+
+		var stdout, stderr strings.Builder
+		code := run([]string{"revert"}, &stdout, &stderr)
+		if code == 0 {
+			t.Fatal("expected non-zero exit with invalid token")
+		}
+		if !strings.Contains(stderr.String(), "verifying GitHub authentication") {
+			t.Errorf("stderr = %q, want auth verification error", stderr.String())
+		}
+	})
+
+	t.Run("missing snapshot returns clean error without misleading stdout", func(t *testing.T) {
+		ghfake.FakeAuth(t, "gho_test")
+		ghfake.FakeUserAPI(t, http.StatusOK, "octocat")
+		ghfake.FakeRepo(t, "acme", "widget")
+		dir := initGitTestDir(t)
+		t.Chdir(dir)
+
+		var stdout, stderr strings.Builder
+		code := run([]string{"revert", "--dry-run"}, &stdout, &stderr)
+		if code == 0 {
+			t.Fatal("expected non-zero exit without snapshot")
+		}
+		if !strings.Contains(stderr.String(), "no pre-apply snapshot found") {
+			t.Errorf("stderr = %q, want missing snapshot error", stderr.String())
+		}
+		if strings.Contains(stdout.String(), "No changes needed.") {
+			t.Errorf("stdout unexpectedly printed No changes needed on error: %q", stdout.String())
+		}
+	})
+
+	t.Run("dry-run and apply round-trip after alter capture", func(t *testing.T) {
+		ghfake.FakeAuth(t, "gho_test")
+		ghfake.FakeRepo(t, "acme", "widget")
+		dir := initGitTestDir(t)
+		t.Chdir(dir)
+
+		immutableEnabled := false
+		mutatingDuringDryRun := 0
+		inDryRun := false
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if inDryRun && r.Method != http.MethodGet {
+				mutatingDuringDryRun++
+			}
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/user"):
+				fmt.Fprint(w, `{"login":"octocat"}`)
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/acme/widget/immutable-releases"):
+				fmt.Fprintf(w, `{"enabled":%t,"enforced_by_owner":false}`, immutableEnabled)
+			case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/repos/acme/widget/immutable-releases"):
+				immutableEnabled = true
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/repos/acme/widget/immutable-releases"):
+				immutableEnabled = false
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		restore := gh.SetNewRESTClientFunc(func(string) (*api.RESTClient, error) {
+			return testutil.NewTestClient(t, srv), nil
+		})
+		t.Cleanup(restore)
+
+		// Capture a real pre-apply snapshot using alter.
+		testutil.WriteConfig(t, dir, "license: none\nimmutable_releases:\n  enabled: true\nswatches: []\n")
+		var alterOut, alterErr strings.Builder
+		if code := run([]string{"alter", "--format=plain"}, &alterOut, &alterErr); code != 0 {
+			t.Fatalf("alter exit = %d, stderr: %s", code, alterErr.String())
+		}
+		if !immutableEnabled {
+			t.Fatal("expected alter to enable immutable_releases")
+		}
+
+		// Preview revert with --dry-run.
+		inDryRun = true
+		var dryOut, dryErr strings.Builder
+		if code := run([]string{"revert", "--dry-run", "--format=plain"}, &dryOut, &dryErr); code != 0 {
+			t.Fatalf("revert --dry-run exit = %d, stderr: %s", code, dryErr.String())
+		}
+		inDryRun = false
+		if mutatingDuringDryRun != 0 {
+			t.Fatalf("mutating requests during --dry-run = %d, want 0", mutatingDuringDryRun)
+		}
+		if !immutableEnabled {
+			t.Fatal("--dry-run mutated immutable_releases")
+		}
+		if !strings.Contains(dryOut.String(), "would set:                           immutable_releases.enabled = false") {
+			t.Errorf("dry-run stdout = %q", dryOut.String())
+		}
+		if !strings.Contains(dryErr.String(), "does not unlock already-published releases") {
+			t.Errorf("dry-run stderr missing immutable_releases warning: %q", dryErr.String())
+		}
+
+		// Apply revert.
+		var revOut, revErr strings.Builder
+		if code := run([]string{"revert", "--format=plain"}, &revOut, &revErr); code != 0 {
+			t.Fatalf("revert exit = %d, stderr: %s", code, revErr.String())
+		}
+		if immutableEnabled {
+			t.Fatal("expected revert to restore immutable_releases to false")
+		}
+		if !strings.Contains(revOut.String(), "set:                                 immutable_releases.enabled = false") {
+			t.Errorf("revert stdout = %q", revOut.String())
+		}
+	})
 }
 
 func fakeImportAPI(t *testing.T, overrides map[string]http.HandlerFunc) {

@@ -25,6 +25,9 @@ func ProcessImmutableReleases(cfg *config.Config, mode ApplyMode, target RepoTar
 		case enabled == *live.Enabled:
 			result.Category = RepoNoChange
 		case mode.ShouldWrite():
+			if err := target.snapshot.recordImmutableReleases(*live.Enabled); err != nil {
+				return nil, err
+			}
 			err = gh.ApplyImmutableReleases(target.Client, target.Owner, target.Name, enabled)
 		}
 	}

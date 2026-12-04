@@ -19,6 +19,8 @@ const (
 	WouldUpdate LabelCategory = "would update"
 	// LabelNoChange marks a label or variable that already matches.
 	LabelNoChange LabelCategory = "no change"
+	// LabelPreserved marks a label or variable left in place by policy.
+	LabelPreserved LabelCategory = "preserved"
 	// LabelSkipScope marks an operation blocked by insufficient access.
 	LabelSkipScope LabelCategory = "would skip (insufficient scope)"
 )
@@ -53,6 +55,9 @@ func ProcessLabels(cfg *config.Config, mode ApplyMode, target RepoTarget) ([]Lab
 	results := compareLabels(cfg.Labels, current)
 
 	if mode.ShouldWrite() && hasLabelChanges(results) {
+		if err := target.snapshot.recordLabels(current, results); err != nil {
+			return nil, err
+		}
 		applyResult, err := gh.ApplyLabels(target.Client, target.Owner, target.Name, cfg.Labels, current)
 		if err != nil {
 			return nil, err

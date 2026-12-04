@@ -38,8 +38,22 @@ func ProcessVariables(cfg *config.Config, mode ApplyMode, target RepoTarget) ([]
 	if !mode.ShouldWrite() {
 		return results, nil
 	}
+	if hasVariableChanges(results) {
+		if err := target.snapshot.recordVariables(current, results); err != nil {
+			return nil, err
+		}
+	}
 	ar, err := gh.ApplyVariables(target.Client, target.Owner, target.Name, cfg.Variables, current)
 	return completedVariables(results, ar), err
+}
+
+func hasVariableChanges(results []VariableResult) bool {
+	for _, r := range results {
+		if r.Category == WouldCreate || r.Category == WouldUpdate {
+			return true
+		}
+	}
+	return false
 }
 
 func compareVariables(desired, current []model.VariableEntry) []VariableResult {

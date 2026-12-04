@@ -42,6 +42,21 @@ func ApplyCodeQualitySetup(client *api.RESTClient, owner, name string, desired *
 	return patchSetup(client, codeQualitySetupPath(owner, name), Op(OpSetCodeQualitySetup), body)
 }
 
+// RestoreCodeQualitySetup sends captured snapshot fields to the Code Quality
+// endpoint, including an explicit empty language list when Languages is non-nil.
+// An empty body sends no request.
+// It returns *ErrSetupSkipped when the feature is unavailable or setup is in progress.
+func RestoreCodeQualitySetup(client *api.RESTClient, owner, name string, desired *model.CodeQualitySettings) error {
+	body := codeQualitySetupBody(desired)
+	if desired.Languages != nil && len(*desired.Languages) == 0 {
+		body["languages"] = []string{}
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	return patchSetup(client, codeQualitySetupPath(owner, name), Op(OpSetCodeQualitySetup), body)
+}
+
 // codeQualitySetupBody builds the PATCH body from the set fields of desired.
 // An empty language list is omitted so GitHub detects the languages.
 func codeQualitySetupBody(desired *model.CodeQualitySettings) map[string]any {

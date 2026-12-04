@@ -34,6 +34,7 @@ type CLI struct {
 	Fit        FitCmd           `cmd:"" help:"Create a new project with default configuration."`
 	Alter      AlterCmd         `cmd:"" help:"Apply swatch templates to the current project."`
 	Baste      BasteCmd         `cmd:"" help:"Preview what alter would do without making any changes."`
+	Revert     RevertCmd        `cmd:"" help:"Restore GitHub repository settings captured before the last mutating alter."`
 	Measure    MeasureCmd       `cmd:"" help:"Assess project health files and configuration alignment."`
 	Docket     DocketCmd        `cmd:"" help:"Display GitHub authentication state and repository context."`
 	Social     SocialCmd        `cmd:"" help:"Generate themed social SVG assets and update README markers."`
@@ -331,6 +332,70 @@ type BasteCmd struct {
 // Run executes the baste command.
 func (b *BasteCmd) Run() error {
 	return runAlterWithPolicy(alter.DryRun, b.output, b.stdout, b.stderr)
+}
+
+// RevertCmd restores GitHub repository settings captured before the last mutating alter.
+type RevertCmd struct {
+	DryRun bool `help:"Preview what revert would restore without making any changes."`
+
+	stdout io.Writer
+	stderr io.Writer
+	output *output.Policy
+}
+
+// Help returns extended CLI help for tailor revert.
+func (RevertCmd) Help() string {
+	return `Reads the single private snapshot in Git metadata at <gitDir>/tailor/api-snapshots/latest.json. Tailor retains only the last mutating alter, and revert keeps the snapshot intact so you can run it again.
+
+Restoration is best-effort. Revert skips unavailable, insufficient-scope, owner-enforced, or in-progress endpoints, preserves newly created labels and variables, and disables a newly created Tailor ruleset instead of deleting it. Disabling immutable releases does not unlock already-published releases. Revert does not change local files, .tailor.yml, GitHub Wiki content, or GitHub Pages deployment state and content, though it still restores a captured repository homepage.`
+}
+
+// Run executes the revert command.
+func (r *RevertCmd) Run() (runErr error) {
+	policy := r.output
+	if policy == nil {
+		policy = output.New(r.stdout, r.stderr, output.Auto)
+	}
+	stderr := policy.Stderr()
+	progress := policy.StartProgress()
+	defer progress.Stop()
+	stageID, stageLabel, stagePhase := "preflight", "Preparing command", "start"
+	observe := func(event output.StageEvent) {
+		stageID, stageLabel, stagePhase = event.ID, event.Label, event.Phase
+		progress.Observe(event)
+	}
+	defer func() {
+		if runErr != nil && stagePhase != "error" {
+			progress.Observe(output.StageEvent{ID: stageID, Label: stageLabel, Phase: "error", Err: runErr})
+		}
+	}()
+	observe(output.StageEvent{ID: stageID, Label: stageLabel, Phase: "start"})
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("getting working directory: %w", err)
+	}
+
+	repo, _, err := gh.RepoContextAt(dir)
+	if err != nil {
+		return err
+	}
+	if err := gh.CheckAuth(repo.Host); err != nil {
+		return err
+	}
+
+	mode := alter.Apply
+	if r.DryRun {
+		mode = alter.DryRun
+	}
+	observe(output.StageEvent{ID: "preflight", Label: "Command prepared", Phase: "complete"})
+	stderr = progress.WarningWriter(stderr)
+	report, err := alter.Revert(dir, mode, nil, stderr, alter.Options{Observer: observe})
+	progress.Stop()
+	if err == nil || len(report.Document.Items) > 0 || len(report.Document.Notices) > 0 {
+		policy.Print(report.Document, report.Plain)
+	}
+	return err
 }
 
 // runAlter uses plain output for callers without a command output policy.
@@ -644,6 +709,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	cli.Baste.stdout = stdout
 	cli.Baste.stderr = stderr
 	cli.Baste.output = policy
+	cli.Revert.stdout = stdout
+	cli.Revert.stderr = stderr
+	cli.Revert.output = policy
 	cli.Measure.stdout = stdout
 	cli.Measure.stderr = stderr
 	cli.Measure.output = policy

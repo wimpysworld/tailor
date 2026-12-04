@@ -101,6 +101,11 @@ func labelLines(results []LabelResult, mode ApplyMode) []outputLine {
 			text = fmt.Sprintf("label.%s = %s", r.Name, r.Value)
 		case LabelNoChange:
 			text = fmt.Sprintf("label.%s (already %s)", r.Name, r.Value)
+		case LabelPreserved:
+			text = "label." + r.Name
+			if r.Annotation != "" {
+				text += " (" + r.Annotation + ")"
+			}
 		case LabelSkipScope:
 			text = r.Operation.String()
 		default:
@@ -123,6 +128,11 @@ func variableLines(results []VariableResult, mode ApplyMode) []outputLine {
 			text = fmt.Sprintf("variable.%s = %s", r.Name, r.Value)
 		case LabelNoChange:
 			text = fmt.Sprintf("variable.%s (already %s)", r.Name, r.Value)
+		case LabelPreserved:
+			text = "variable." + r.Name
+			if r.Annotation != "" {
+				text += " (" + r.Annotation + ")"
+			}
 		case LabelSkipScope:
 			text = "variable." + r.Name
 			if r.Name == "" {
@@ -322,10 +332,12 @@ func labelOrder(c LabelCategory) int {
 		return 1
 	case LabelNoChange:
 		return 2
-	case LabelSkipScope:
+	case LabelPreserved:
 		return 3
-	default:
+	case LabelSkipScope:
 		return 4
+	default:
+		return 5
 	}
 }
 

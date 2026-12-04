@@ -87,3 +87,33 @@ func TestCodeQualitySetupBody(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreCodeQualitySetupEmptyLanguages(t *testing.T) {
+	tests := []struct {
+		name    string
+		desired *model.CodeQualitySettings
+		want    string
+	}{
+		{name: "empty languages sent explicitly", desired: &model.CodeQualitySettings{Languages: &[]string{}}, want: `{"languages":[]}`},
+		{name: "nil languages omitted", desired: &model.CodeQualitySettings{State: new("not-configured")}, want: `{"state":"not-configured"}`},
+		{name: "empty settings sends nothing", desired: &model.CodeQualitySettings{}, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var patched map[string]any
+			server := setupServer(t, "/repos/acme/widget/code-quality/setup", http.StatusAccepted, `{}`, &patched)
+			if err := RestoreCodeQualitySetup(testutil.NewTestClient(t, server), "acme", "widget", tt.desired); err != nil {
+				t.Fatalf("RestoreCodeQualitySetup() error: %v", err)
+			}
+			if tt.want == "" {
+				if patched != nil {
+					t.Fatalf("PATCH body = %v, want no request", patched)
+				}
+				return
+			}
+			if got, _ := json.Marshal(patched); string(got) != tt.want {
+				t.Errorf("PATCH body = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
