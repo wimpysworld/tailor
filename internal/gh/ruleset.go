@@ -217,11 +217,22 @@ func resolveRulesetActor(client *api.RESTClient, path string, operation Operatio
 }
 
 // classifyRulesetLookupError maps rate limits to *ErrRateLimited and keeps every
-// other failure (404, 403, 5xx, or non-HTTP) as a hard error.
+// other failure (404, 403, 5xx, or non-HTTP) as a hard error, attaching
+// actionable guidance on 404 and 403 lookup failures.
 func classifyRulesetLookupError(err error, operation Operation, slug string) error {
 	var httpErr *api.HTTPError
-	if errors.As(err, &httpErr) && isRateLimitHTTPError(httpErr) {
-		return classifyHTTPError(err, operation)
+	if errors.As(err, &httpErr) {
+		if isRateLimitHTTPError(httpErr) {
+			return classifyHTTPError(err, operation)
+		}
+		if httpErr.StatusCode == http.StatusNotFound || httpErr.StatusCode == http.StatusForbidden {
+			switch operation.Kind {
+			case OpResolveRulesetApp:
+				return fmt.Errorf("%s %q: %w; use numeric actor_id with actor_type: Integration for private apps", operation, slug, err)
+			case OpResolveRulesetTeam:
+				return fmt.Errorf("%s %q: %w; teams require an organisation repository and read:org or organisation Members read permission, or use numeric actor_id with actor_type: Team", operation, slug, err)
+			}
+		}
 	}
 	return fmt.Errorf("%s %q: %w", operation, slug, err)
 }
