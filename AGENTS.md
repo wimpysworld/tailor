@@ -6,6 +6,8 @@ Tailor is a local terminal CLI for managing project templates (swatches) across 
 
 The authoritative specification is `docs/SPECIFICATION.md`. All implementation decisions must align with it.
 
+For competitive or feature comparisons, start from `docs/RELATED-TOOLS.md` and search for new entrants.
+
 Keep the introduction and installation instructions in `README.md`. Put detailed user documentation in `wiki/`.
 
 ## Tech stack
