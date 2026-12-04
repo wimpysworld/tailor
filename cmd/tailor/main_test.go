@@ -928,6 +928,9 @@ func TestFitInvalidTokenFailure(t *testing.T) {
 
 func initGitTestDir(t *testing.T) string {
 	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not available")
+	}
 	dir := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), "git", "init", "-b", "main")
 	cmd.Dir = dir
@@ -955,7 +958,7 @@ func TestRunRevertCLI(t *testing.T) {
 	t.Run("missing auth fails before loading snapshot", func(t *testing.T) {
 		ghfake.FakeAuth(t, "")
 		ghfake.FakeRepo(t, "acme", "widget")
-		dir := initGitTestDir(t)
+		dir := t.TempDir()
 		t.Chdir(dir)
 
 		var stdout, stderr strings.Builder
@@ -972,7 +975,7 @@ func TestRunRevertCLI(t *testing.T) {
 		ghfake.FakeAuth(t, "gho_invalid")
 		ghfake.FakeUserAPI(t, http.StatusUnauthorized, "")
 		ghfake.FakeRepo(t, "acme", "widget")
-		dir := initGitTestDir(t)
+		dir := t.TempDir()
 		t.Chdir(dir)
 
 		var stdout, stderr strings.Builder
