@@ -12,6 +12,8 @@ Help the user run the installed `tailor` binary on their project. Teach the cycl
 
 - Show the `tailor baste` result and get user approval before you run `tailor alter`. `alter` changes live GitHub settings and overwrites `always` files.
 - Use `tailor alter --recut` only when the user asks for it. It overwrites customised `first-fit` files.
+- Use `tailor baste --diff` to inspect drift on customised ordinary `first-fit` files against Tailor's templates without modifying the working tree or running `--recut`.
+- Never pass `--include-envrc` unless the user explicitly asks to print `.envrc` lines. `tailor baste --diff` omits `.envrc` lines by default because `.envrc` often holds secrets or tokens.
 - Tailor never commits or pushes. Add new Nix files to Git, because flakes ignore untracked files. The user must approve a changed `.envrc` with direnv.
 - `tailor alter` imports an existing wiki automatically, without a prompt. Include the wiki import plan from `tailor baste --verbose` when you ask for approval. Do not pass `--adopt-wiki`, because it has no effect.
 - `fit`, `alter`, `baste`, and `social --live` need a GitHub token (`GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth login`). `measure`, `docket`, and `social --static` do not.
@@ -24,10 +26,11 @@ Help the user run the installed `tailor` binary on their project. Teach the cycl
 | `tailor docket` | Show the authenticated user and the repository in scope. |
 | `tailor fit <path>` | Create `.tailor.yml` with defaults. Copies no swatches. |
 | `tailor baste` | Preview what `alter` will do. Writes nothing. |
+| `tailor baste --diff` | Preview unified diffs for differing ordinary `first-fit` swatches. Writes nothing. |
 | `tailor alter` | Apply files and repository settings. |
 | `tailor social` | Generate themed static or live social SVGs and update README markers. |
 
-Add `--verbose` to see every result and the full adoption steps. Run commands from the project root, because Tailor does not search parent directories for `.tailor.yml`.
+Add `--verbose` to see every result and the full adoption steps. Do not combine `--diff` with `--quiet`. `--include-envrc` requires `--diff` and explicit opt-in. Run commands from the project root, because Tailor does not search parent directories for `.tailor.yml`.
 
 ## New project
 
@@ -72,6 +75,7 @@ Repository settings, labels, and variables need a GitHub remote. Without one, Ta
 
    Follow the output for the current release, not memory. Rerun `tailor baste --verbose` until no required edit remains.
 9. Review the diff with the user, add new files to Git, and let the user commit.
+10. Run `tailor baste --diff` to check all active ordinary `first-fit` templates for upstream changes (for example, `.github/workflows/build-go.yml`, `.golangci.yml`, `.goreleaser.yaml`, `Dockerfile`, Python or JavaScript configuration files, and `.envrc` drift notices). Copy small edits by hand. For larger updates, get approval to run `tailor alter --recut` on a clean working tree, then restore local customisations with `git checkout -p`.
 
 ## Enable the wiki
 

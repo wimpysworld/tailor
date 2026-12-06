@@ -124,6 +124,8 @@ For Dependabot, `baste` distinguishes creation, complete-file replacement, uncha
 
 ```bash
 tailor baste
+tailor baste --diff
+tailor baste --diff --include-envrc
 ```
 
 `baste` uses planned labels. The write commands use the corresponding completed labels:
@@ -158,6 +160,26 @@ no change:                           CODE_OF_CONDUCT.md
 skipped:                             .envrc (first-fit, exists)
 skipped:                             .github/pull_request_template.md (mode never)
 ```
+
+### Previewing first-fit drift
+
+Use `tailor baste --diff` to review how existing ordinary `first-fit` swatches differ from the current Tailor templates without writing files. In both default and `--format=plain` output, Tailor prints a blank line followed by the lexicographically ordered unified diff section after the standard report.
+
+`--diff` evaluates active, policy-passing existing ordinary `first-fit` swatches (the 13 default ordinary `first-fit` swatches plus any ordinary swatch reclassified to `first-fit` in `.tailor.yml`). It skips protected roots (`flake.nix`, `justfile`, `.gitignore`), `.github/dependabot.yml`, Shell starters (`.shellcheckrc`, `.editorconfig`), Pages starters, Wiki starters, `LICENSE`, MCP shared starters, and `.tailor.yml`. Byte-identical files are omitted. When every evaluated swatch matches its current template, Tailor prints `All existing ordinary first-fit swatches match the current Tailor templates.`.
+
+Flag restrictions:
+
+- `--diff` and `--include-envrc` are valid only on `baste`.
+- `--include-envrc` requires `--diff`.
+- `--diff` cannot be combined with `--quiet`.
+- `baste` does not accept `--path`.
+
+Because `.envrc` can contain local environment variables or secrets, Tailor omits its diff lines by default and prints `diff omitted for .envrc: local direnv file differs from Tailor template (use --include-envrc to print lines)`. Pass `--include-envrc` only when you want to inspect `.envrc` lines, and review `.envrc` before sharing output or running `direnv allow`.
+
+When you want to adopt upstream template changes into customised `first-fit` files:
+
+- For small or targeted changes, apply the edits manually from the `tailor baste --diff` output.
+- For large updates across several `first-fit` files, start from a clean Git working tree, run `tailor alter --recut`, and use `git checkout -p` to restore your local customisations from `HEAD` while keeping the upstream changes.
 
 ## `revert`
 

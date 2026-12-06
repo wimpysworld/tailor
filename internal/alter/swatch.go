@@ -1,6 +1,7 @@
 package alter
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -56,38 +57,50 @@ type SwatchResult struct {
 }
 
 const (
-	configPath     = config.ConfigSwatchPath
-	ignoreRootPath = ".gitignore"
+	configPath         = config.ConfigSwatchPath
+	ignoreRootPath     = ".gitignore"
+	envrcPath          = ".envrc"
+	envrcOmitMessage   = "local direnv file differs from Tailor template (use --include-envrc to print lines)"
+	envrcReviewWarning = "warning: review .envrc before sharing output or running direnv allow"
 )
 
 // processSwatches previews or writes active ordinary swatches after token substitution.
 // Config, managed, Pages and wiki files use separate processors.
 func processSwatches(cfg *config.Config, dir string, mode ApplyMode, tokens *TokenContext, excluded map[string]struct{}) ([]SwatchResult, error) {
+	results, _, err := processSwatchesWithDiff(cfg, dir, mode, tokens, excluded, Options{})
+	return results, err
+}
+
+func processSwatchesWithDiff(cfg *config.Config, dir string, mode ApplyMode, tokens *TokenContext, excluded map[string]struct{}, options Options) ([]SwatchResult, []diffEntry, error) {
 	if tokens == nil {
 		tokens = &TokenContext{}
 	}
+	collectDiff := mode == DryRun && options.Diff
 	contents := tokens.rendered
+	diffSkipped := tokens.diffSkipped
 	if contents == nil {
-		var err error
-		contents, err = prepareGoSwatches(cfg, dir, mode, tokens.DefaultBranch)
+		prepared, err := prepareGoSwatches(cfg, dir, mode, tokens.DefaultBranch, collectDiff)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		contents = prepared.contents
+		diffSkipped = prepared.diffSkipped
 	}
 	javaScriptPolicies := make(map[string]JavaScriptPolicy)
 	for _, entry := range cfg.Swatches {
 		if cfg.SwatchActive(entry.Path) && entry.Alteration != swatch.Never {
 			policy, err := InspectJavaScriptPolicy(dir, entry.Path)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			javaScriptPolicies[entry.Path] = policy
 		}
 	}
 	results := make([]SwatchResult, 0, len(cfg.Swatches))
+	var diffs []diffEntry
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, fmt.Errorf("opening project root %q: %w", dir, err)
+		return nil, nil, fmt.Errorf("opening project root %q: %w", dir, err)
 	}
 	defer root.Close()
 
@@ -113,7 +126,7 @@ func processSwatches(cfg *config.Config, dir string, mode ApplyMode, tokens *Tok
 		if entry.Alteration != swatch.Never {
 			reason, err := PythonPolicyReason(dir, entry.Path)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if reason != "" {
 				results = append(results, SwatchResult{Path: entry.Path, Category: Skipped, Reason: SwatchReason(reason)})
@@ -125,7 +138,7 @@ func processSwatches(cfg *config.Config, dir string, mode ApplyMode, tokens *Tok
 		if !rendered {
 			content, err = swatch.Content(entry.Path)
 			if err != nil {
-				return nil, fmt.Errorf("reading swatch %q: %w", entry.Path, err)
+				return nil, nil, fmt.Errorf("reading swatch %q: %w", entry.Path, err)
 			}
 		}
 
@@ -133,12 +146,45 @@ func processSwatches(cfg *config.Config, dir string, mode ApplyMode, tokens *Tok
 
 		result, err := processSwatch(root, entry, content, mode)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		results = append(results, result)
+
+		if collectDiff && result.Category == Skipped && result.Reason == SkipFirstFitExists {
+			if diff, ok := collectFirstFitDiff(root, entry.Path, content, diffSkipped, options.IncludeEnvrc); ok {
+				diffs = append(diffs, diff)
+			}
+		}
 	}
 
-	return results, nil
+	return results, diffs, nil
+}
+
+func collectFirstFitDiff(root *os.Root, filePath string, templateBytes []byte, diffSkipped map[string]string, includeEnvrc bool) (diffEntry, bool) {
+	if reason, skipped := diffSkipped[filePath]; skipped {
+		return diffEntry{path: filePath, text: formatDiffSkippedLine(filePath, reason)}, true
+	}
+	if filePath == envrcPath && !includeEnvrc {
+		localBytes, cause := readManagedInspectionFromRoot(root, filePath)
+		if cause != "" {
+			return diffEntry{path: filePath, text: formatDiffSkippedLine(filePath, mapManagedInspectionSkipReason(cause))}, true
+		}
+		if bytes.Equal(localBytes, templateBytes) {
+			return diffEntry{}, false
+		}
+		return diffEntry{path: filePath, text: formatDiffOmittedLine(filePath, envrcOmitMessage)}, true
+	}
+	diffText, skipReason := diffFileFromRoot(root, filePath, templateBytes)
+	if skipReason != "" {
+		return diffEntry{path: filePath, text: formatDiffSkippedLine(filePath, skipReason)}, true
+	}
+	if diffText == "" {
+		return diffEntry{}, false
+	}
+	if filePath == envrcPath {
+		diffText += sanitizeDiffLine(envrcReviewWarning) + "\n"
+	}
+	return diffEntry{path: filePath, text: diffText}, true
 }
 
 // processSwatch previews or writes a swatch whose content the caller has already rendered.

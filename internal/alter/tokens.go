@@ -12,6 +12,7 @@ type TokenContext struct {
 	Name           string // From repository context, empty when unavailable.
 	DefaultBranch  string
 	rendered       map[string][]byte
+	diffSkipped    map[string]string
 }
 
 // Substitute replaces tokens in content based on the swatch path.

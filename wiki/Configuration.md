@@ -18,7 +18,7 @@ Without repository context, Tailor leaves `{{ADVISORY_URL}}` and `{{SUPPORT_URL}
 
 With default modes, the next `tailor alter` repairs `SECURITY.md`, but preserves the existing first-fit `.github/ISSUE_TEMPLATE/config.yml`. Replace its support token manually with `https://github.com/<owner>/<repo>/blob/HEAD/SUPPORT.md`.
 
-Alternatively, use `tailor alter --recut` to regenerate the issue configuration. This overwrites all eligible first-fit swatches, not just that file.
+Alternatively, run `tailor baste --diff` to review drift across existing ordinary `first-fit` swatches, then either edit the file manually or run `tailor alter --recut` to regenerate the issue configuration. `--recut` overwrites all eligible `first-fit` swatches, not just that file.
 
 ## Managed development files
 
@@ -772,6 +772,8 @@ Tailor embeds 37 ordinary default swatches. Fresh configurations with all langua
 - **`always`** - Overwrites ordinary swatches when their embedded content differs from the file on disk. Local edits are not preserved.
 - **`first-fit`** - Copies a missing file and preserves an existing file, unless `--recut` applies. Use this for files that you customise.
 - **`never`** - Skips the file entirely. Use this to keep a swatch visible in the config without managing its destination.
+
+Run `tailor baste --diff` to check whether existing ordinary `first-fit` swatches have drifted from newer Tailor templates. Review the unified diffs, then apply small updates by hand. For larger updates, run `tailor alter --recut` on a clean Git working tree and use `git checkout -p` to restore your local customisations from `HEAD`. See [previewing first-fit drift](Commands#previewing-first-fit-drift) for exclusions and `.envrc` redaction.
 
 Shell policy starters are exceptions: Tailor preserves existing `.shellcheckrc` and `.editorconfig` files in every mode, including `--recut`.
 

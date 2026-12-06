@@ -10,6 +10,7 @@ import (
 type Report struct {
 	Document output.Document
 	Plain    string
+	Diff     string
 }
 
 func buildReport(command, context string, repo []RepoSettingResult, labels []LabelResult, variables []VariableResult, swatches []SwatchResult, mode ApplyMode) Report {

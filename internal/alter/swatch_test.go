@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/wimpysworld/tailor/internal/alter"
 	"github.com/wimpysworld/tailor/internal/config"
+	"github.com/wimpysworld/tailor/internal/model"
+	"github.com/wimpysworld/tailor/internal/output"
 	"github.com/wimpysworld/tailor/internal/swatch"
 )
 
@@ -530,4 +533,226 @@ func TestSwatchReplacesDestinationSymlinkWithoutFollowingIt(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestBasteDiffEligibleAndExcludedSwatches(t *testing.T) {
+	t.Run("all 13 default ordinary first-fit plus user-reclassified ordinary first-fit with token and Go rendering", func(t *testing.T) {
+		description := "Demo tool"
+		tc := setupAlterTest(t, "license: none\nswatches: []\n",
+			WithUsername("alice"),
+			WithRepo("acme", "widget"),
+			WithRepoSettings(repoJSON{DefaultBranch: "trunk", Description: description}),
+		)
+		writeOnDisk(t, tc.Dir, "go.mod", []byte("module example.com/demo\n\ngo 1.26\n"))
+		writeOnDisk(t, tc.Dir, "cmd/demo/main.go", []byte("package main\nfunc main() {}\n"))
+
+		ordinaryDefault := []string{
+			".envrc",
+			"cubic.yaml",
+			".oxlintrc.json",
+			".prettierrc.json",
+			".prettierignore",
+			"ruff.toml",
+			"pyrightconfig.json",
+			".golangci.yml",
+			".goreleaser.yaml",
+			"Dockerfile",
+			".github/workflows/build-go.yml",
+			".github/FUNDING.yml",
+			".github/ISSUE_TEMPLATE/config.yml",
+		}
+		allEligible := append(slices.Clone(ordinaryDefault), "SECURITY.md")
+		entries := make([]config.SwatchEntry, 0, len(allEligible))
+		for _, p := range allEligible {
+			writeOnDisk(t, tc.Dir, p, []byte("# custom local content for "+p+"\n"))
+			entries = append(entries, entry(p, swatch.FirstFit))
+		}
+
+		enabled := true
+		cfg := &config.Config{
+			License: "none",
+			Languages: &config.LanguageSettings{
+				Go:         &enabled,
+				JavaScript: &enabled,
+				Python:     &enabled,
+			},
+			Repository: &model.RepositorySettings{Description: &description},
+			Swatches:   entries,
+		}
+
+		report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+		if err != nil {
+			t.Fatalf("Execute(Diff) error = %v", err)
+		}
+
+		const wantEnvrcOmit = "diff omitted for .envrc: local direnv file differs from Tailor template (use --include-envrc to print lines)"
+		if !strings.Contains(report.Diff, wantEnvrcOmit) {
+			t.Fatalf("report.Diff missing .envrc omission notice:\n%s", report.Diff)
+		}
+		if strings.Contains(report.Diff, "# custom local content for .envrc") {
+			t.Fatalf("report.Diff leaked .envrc content:\n%s", report.Diff)
+		}
+
+		sortedPaths := slices.Clone(allEligible)
+		slices.Sort(sortedPaths)
+		prevPos := -1
+		for _, p := range sortedPaths {
+			marker := "--- a/" + p + "\n+++ b/" + p + " (tailor)\n"
+			if p == ".envrc" {
+				marker = wantEnvrcOmit
+			}
+			pos := strings.Index(report.Diff, marker)
+			if pos < 0 {
+				t.Errorf("report.Diff missing entry for %s:\n%s", p, report.Diff)
+				continue
+			}
+			if pos <= prevPos {
+				t.Errorf("entry %s is not in lexicographical order (pos=%d <= prev=%d)", p, pos, prevPos)
+			}
+			prevPos = pos
+		}
+
+		// Verify token substitution and dynamic Go rendering flow into diff candidates.
+		for _, want := range []string{
+			"alice",
+			"https://github.com/acme/widget/security/advisories/new",
+			"https://github.com/acme/widget/blob/HEAD/SUPPORT.md",
+			"./cmd/demo",
+			`"Demo tool"`,
+			`"trunk"`,
+		} {
+			if !strings.Contains(report.Diff, want) {
+				t.Errorf("report.Diff missing dynamically rendered value %q", want)
+			}
+		}
+	})
+
+	t.Run("all 13 protected first-fit swatches, LICENSE, 4 MCP starters, and .tailor.yml are excluded", func(t *testing.T) {
+		tc := setupAlterTest(t, "license: mit\nswatches: []\n", WithNoRepo())
+		protectedSwatches := []string{
+			"flake.nix",
+			"justfile",
+			".gitignore",
+			".github/dependabot.yml",
+			".shellcheckrc",
+			".editorconfig",
+			"pages/index.html",
+			"pages/style.css",
+			"pages/theme.js",
+			"pages/icon.svg",
+			"wiki/Home.md",
+			"wiki/_Sidebar.md",
+			"wiki/_Footer.md",
+		}
+		extraExcluded := []string{
+			"LICENSE",
+			".mcp.json",
+			".codex/config.toml",
+			"opencode.json",
+			".pi/mcp.json",
+		}
+		entries := make([]config.SwatchEntry, 0, len(protectedSwatches)+1)
+		for _, p := range protectedSwatches {
+			writeOnDisk(t, tc.Dir, p, []byte("# local custom "+p+"\n"))
+			entries = append(entries, entry(p, swatch.FirstFit))
+		}
+		entries = append(entries, entry(".tailor.yml", swatch.FirstFit))
+		for _, p := range extraExcluded {
+			writeOnDisk(t, tc.Dir, p, []byte("{}\n"))
+		}
+
+		enabled := true
+		cfg := &config.Config{
+			License: "mit",
+			Languages: &config.LanguageSettings{
+				Shell: &enabled,
+			},
+			MCP:        &config.MCPSettings{Playwright: &enabled},
+			Pages:      &model.PagesSettings{Enabled: &enabled},
+			Repository: &model.RepositorySettings{HasWiki: &enabled},
+			Swatches:   entries,
+		}
+
+		report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+		if err != nil {
+			t.Fatalf("Execute(Diff) error = %v", err)
+		}
+		const wantSummary = "All existing ordinary first-fit swatches match the current Tailor templates.\n"
+		if report.Diff != wantSummary {
+			t.Fatalf("report.Diff = %q, want %q", report.Diff, wantSummary)
+		}
+		for _, excludedPath := range append(append(protectedSwatches, extraExcluded...), ".tailor.yml") {
+			if strings.Contains(report.Diff, excludedPath) {
+				t.Errorf("excluded path %q leaked into report.Diff: %s", excludedPath, report.Diff)
+			}
+		}
+	})
+
+	t.Run("JavaScript and Python policy guards block diffs", func(t *testing.T) {
+		tc := setupAlterTest(t, "license: none\nswatches: []\n", WithNoRepo())
+		blocked := []string{".oxlintrc.json", ".prettierrc.json", ".prettierignore", "ruff.toml", "pyrightconfig.json"}
+		entries := make([]config.SwatchEntry, 0, len(blocked))
+		for _, p := range blocked {
+			writeOnDisk(t, tc.Dir, p, []byte("# local custom "+p+"\n"))
+			entries = append(entries, entry(p, swatch.FirstFit))
+		}
+		writeOnDisk(t, tc.Dir, ".eslintrc.json", []byte("{}\n"))
+		writeOnDisk(t, tc.Dir, "pyproject.toml", []byte("[tool.ruff]\nline-length = 88\n[tool.pyright]\ntypeCheckingMode = \"basic\"\n"))
+
+		enabled := true
+		cfg := &config.Config{
+			License: "none",
+			Languages: &config.LanguageSettings{
+				JavaScript: &enabled,
+				Python:     &enabled,
+			},
+			Swatches: entries,
+		}
+
+		report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+		if err != nil {
+			t.Fatalf("Execute(Diff) error = %v", err)
+		}
+		const wantSummary = "All existing ordinary first-fit swatches match the current Tailor templates.\n"
+		if report.Diff != wantSummary {
+			t.Fatalf("policy-blocked swatches produced unexpected diff:\n%s", report.Diff)
+		}
+	})
+
+	t.Run("preserved .envrc keeps Ebitengine SkipFirstFitExists direnv guidance", func(t *testing.T) {
+		tc := setupAlterTest(t, "license: none\nswatches: []\n", WithNoRepo())
+		writeOnDisk(t, tc.Dir, ".envrc", []byte("export LOCAL_ONLY=1\n"))
+		enabled := true
+		cfg := &config.Config{
+			License: "none",
+			Languages: &config.LanguageSettings{
+				Go: &enabled,
+				GoOptions: &config.GoOptions{
+					Ebitengine: &config.EbitengineOptions{Enabled: true},
+				},
+			},
+			Swatches: []config.SwatchEntry{entry(".envrc", swatch.FirstFit)},
+		}
+
+		report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+		if err != nil {
+			t.Fatalf("Execute(Diff) error = %v", err)
+		}
+		if !strings.Contains(report.Plain, "Optional: review `.envrc` watches") {
+			t.Fatalf("report.Plain missing Ebitengine .envrc guidance:\n%s", report.Plain)
+		}
+		foundGuidance := false
+		for _, g := range report.Document.Guidance {
+			if strings.Contains(g.Text, "Optional: review `.envrc` watches") && g.Kind == output.GuidanceOptional {
+				foundGuidance = true
+				break
+			}
+		}
+		if !foundGuidance {
+			t.Fatalf("report.Document.Guidance missing optional Ebitengine .envrc guidance: %+v", report.Document.Guidance)
+		}
+		if !strings.Contains(report.Diff, "diff omitted for .envrc:") {
+			t.Fatalf("report.Diff missing .envrc omission line:\n%s", report.Diff)
+		}
+	})
 }

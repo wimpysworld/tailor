@@ -15,6 +15,36 @@ import (
 // with padding.
 const defaultLabelWidth = 37
 
+const allFirstFitMatchMessage = "All existing ordinary first-fit swatches match the current Tailor templates."
+
+type diffEntry struct {
+	path string
+	text string
+}
+
+// formatDiffSection orders diff entries lexicographically by path and passes
+// every emitted line through sanitizeDiffLine.
+func formatDiffSection(entries []diffEntry) string {
+	if len(entries) == 0 {
+		return sanitizeDiffLine(allFirstFitMatchMessage) + "\n"
+	}
+	sorted := slices.SortedStableFunc(slices.Values(entries), func(a, b diffEntry) int {
+		return cmp.Compare(a.path, b.path)
+	})
+	var b strings.Builder
+	for i, entry := range sorted {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		block := strings.TrimSuffix(entry.text, "\n")
+		for line := range strings.SplitSeq(block, "\n") {
+			b.WriteString(sanitizeDiffLine(line))
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
 // outputLine pairs a status label with the text that follows it.
 type outputLine struct {
 	label string

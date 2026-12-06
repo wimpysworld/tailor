@@ -515,3 +515,190 @@ func TestGoPreparationAndOrdinaryDispatchExcludeDependabot(t *testing.T) {
 		t.Fatalf("ordinary dispatch wrote Dependabot: %v", err)
 	}
 }
+
+func TestBasteDiffGoPreviewExistingFallbacks(t *testing.T) {
+	t.Run("discovery failures skip existing first-fit goreleaser without failing", func(t *testing.T) {
+		for _, tcCase := range []struct {
+			name  string
+			files map[string]string
+		}{
+			{
+				name: "missing go.mod",
+				files: map[string]string{
+					".goreleaser.yaml": "custom: true\n",
+				},
+			},
+			{
+				name: "no main package",
+				files: map[string]string{
+					"go.mod":           "module example.com/lib\n\ngo 1.26\n",
+					"lib.go":           "package lib\n",
+					".goreleaser.yaml": "custom: true\n",
+				},
+			},
+		} {
+			t.Run(tcCase.name, func(t *testing.T) {
+				tc := setupAlterTest(t, "license: none\nlanguages:\n  go: true\nswatches: []\n", WithNoRepo())
+				for rel, body := range tcCase.files {
+					writeOnDisk(t, tc.Dir, rel, []byte(body))
+				}
+				cfg := goConfig(entry(".goreleaser.yaml", swatch.FirstFit))
+				cfg.License = "none"
+				report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+				if err != nil {
+					t.Fatalf("Execute(Diff) error = %v, want nil", err)
+				}
+				want := "diff skipped for .goreleaser.yaml: Go discovery failed\n"
+				if report.Diff != want {
+					t.Fatalf("report.Diff = %q, want %q", report.Diff, want)
+				}
+			})
+		}
+	})
+
+	t.Run("missing sibling prerequisites skip existing first-fit Go previews with template render failed", func(t *testing.T) {
+		t.Run("goreleaser missing Dockerfile", func(t *testing.T) {
+			tc := setupAlterTest(t, "license: none\nlanguages:\n  go: true\nswatches: []\n", WithNoRepo())
+			writeOnDisk(t, tc.Dir, "go.mod", []byte("module example.com/demo\n\ngo 1.26\n"))
+			writeOnDisk(t, tc.Dir, "main.go", []byte("package main\nfunc main() {}\n"))
+			writeOnDisk(t, tc.Dir, ".goreleaser.yaml", []byte("custom: true\n"))
+			cfg := goConfig(entry(".goreleaser.yaml", swatch.FirstFit), entry("Dockerfile", swatch.Never))
+			cfg.License = "none"
+			report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+			if err != nil {
+				t.Fatalf("Execute(Diff) error = %v, want nil", err)
+			}
+			want := "diff skipped for .goreleaser.yaml: template render failed\n"
+			if report.Diff != want {
+				t.Fatalf("report.Diff = %q, want %q", report.Diff, want)
+			}
+		})
+
+		t.Run("build-go missing golangci", func(t *testing.T) {
+			tc := setupAlterTest(t, "license: none\nlanguages:\n  go: true\nswatches: []\n", WithNoRepo())
+			writeOnDisk(t, tc.Dir, ".goreleaser.yaml", []byte("custom: true\n"))
+			writeOnDisk(t, tc.Dir, ".github/workflows/build-go.yml", []byte("name: custom\n"))
+			cfg := goConfig(
+				entry(".github/workflows/build-go.yml", swatch.FirstFit),
+				entry(".golangci.yml", swatch.Never),
+				entry(".goreleaser.yaml", swatch.Never),
+			)
+			cfg.License = "none"
+			report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+			if err != nil {
+				t.Fatalf("Execute(Diff) error = %v, want nil", err)
+			}
+			want := "diff skipped for .github/workflows/build-go.yml: template render failed\n"
+			if report.Diff != want {
+				t.Fatalf("report.Diff = %q, want %q", report.Diff, want)
+			}
+		})
+	})
+
+	t.Run("build-go unavailable metadata or invalid branch skips existing first-fit without failing", func(t *testing.T) {
+		for _, tcCase := range []struct {
+			name     string
+			status   int
+			body     string
+			wantSkip string
+		}{
+			{name: "403 forbidden", status: http.StatusForbidden, body: `{"message":"Forbidden"}`, wantSkip: "GitHub metadata unavailable"},
+			{name: "500 server error", status: http.StatusInternalServerError, body: `{}`, wantSkip: "GitHub metadata unavailable"},
+			{name: "missing default_branch", status: http.StatusOK, body: `{}`, wantSkip: "GitHub metadata unavailable"},
+			{name: "unsafe default_branch", status: http.StatusOK, body: `{"default_branch":"main*"}`, wantSkip: "template render failed"},
+		} {
+			t.Run(tcCase.name, func(t *testing.T) {
+				ghfake.FakeRepo(t, "testowner", "testrepo")
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/user":
+						fmt.Fprint(w, `{"login":"testuser"}`)
+					case "/repos/testowner/testrepo":
+						w.WriteHeader(tcCase.status)
+						fmt.Fprint(w, tcCase.body)
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				t.Cleanup(srv.Close)
+
+				dir := t.TempDir()
+				writeOnDisk(t, dir, ".tailor.yml", []byte("license: none\nlanguages:\n  go: true\nswatches: []\n"))
+				writeOnDisk(t, dir, ".golangci.yml", []byte("custom\n"))
+				writeOnDisk(t, dir, ".goreleaser.yaml", []byte("custom\n"))
+				writeOnDisk(t, dir, ".github/workflows/build-go.yml", []byte("name: custom\n"))
+				cfg := goConfig(
+					entry(".github/workflows/build-go.yml", swatch.FirstFit),
+					entry(".golangci.yml", swatch.Never),
+					entry(".goreleaser.yaml", swatch.Never),
+				)
+				cfg.License = "none"
+				report, err := alter.Execute(cfg, dir, alter.DryRun, testutil.NewTestClient(t, srv), nil, alter.Options{Diff: true})
+				if err != nil {
+					t.Fatalf("Execute(Diff) error = %v, want nil", err)
+				}
+				want := "diff skipped for .github/workflows/build-go.yml: " + tcCase.wantSkip + "\n"
+				if report.Diff != want {
+					t.Fatalf("report.Diff = %q, want %q", report.Diff, want)
+				}
+			})
+		}
+	})
+
+	t.Run("missing or Always Go targets still fail hard under Diff", func(t *testing.T) {
+		for _, tcCase := range []struct {
+			name       string
+			alteration swatch.AlterationMode
+			existing   bool
+		}{
+			{name: "missing first-fit goreleaser", alteration: swatch.FirstFit, existing: false},
+			{name: "existing always goreleaser", alteration: swatch.Always, existing: true},
+		} {
+			t.Run(tcCase.name, func(t *testing.T) {
+				dir := t.TempDir()
+				if tcCase.existing {
+					writeOnDisk(t, dir, ".goreleaser.yaml", []byte("custom\n"))
+				}
+				cfg := goConfig(entry(".goreleaser.yaml", tcCase.alteration))
+				cfg.License = "none"
+				_, err := alter.Execute(cfg, dir, alter.DryRun, nil, nil, alter.Options{Diff: true})
+				if err == nil || !strings.Contains(err.Error(), "go.mod") {
+					t.Fatalf("error = %v, want hard discovery error", err)
+				}
+			})
+		}
+
+		t.Run("existing always build-go fails hard on missing default_branch", func(t *testing.T) {
+			ghfake.FakeRepo(t, "testowner", "testrepo")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/user":
+					fmt.Fprint(w, `{"login":"testuser"}`)
+				case "/repos/testowner/testrepo":
+					fmt.Fprint(w, `{}`)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			dir := t.TempDir()
+			writeOnDisk(t, dir, ".tailor.yml", []byte("license: none\nlanguages:\n  go: true\nswatches: []\n"))
+			writeOnDisk(t, dir, ".golangci.yml", []byte("custom\n"))
+			writeOnDisk(t, dir, ".goreleaser.yaml", []byte("custom\n"))
+			writeOnDisk(t, dir, ".github/workflows/build-go.yml", []byte("name: custom\n"))
+			cfg := goConfig(
+				entry(".github/workflows/build-go.yml", swatch.Always),
+				entry(".golangci.yml", swatch.Never),
+				entry(".goreleaser.yaml", swatch.Never),
+			)
+			cfg.License = "none"
+			_, err := alter.Execute(cfg, dir, alter.DryRun, testutil.NewTestClient(t, srv), nil, alter.Options{Diff: true})
+			if err == nil || !strings.Contains(err.Error(), "default_branch") {
+				t.Fatalf("error = %v, want hard default_branch error", err)
+			}
+		})
+	})
+}

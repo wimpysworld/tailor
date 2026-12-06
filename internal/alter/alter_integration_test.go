@@ -3120,3 +3120,154 @@ swatches: []
 		t.Errorf("subdirectory alter made mutating API calls: %v", calls)
 	}
 }
+
+func TestBasteDiffIntegration(t *testing.T) {
+	t.Run("envrc omitted by default and included with review warning on opt-in", func(t *testing.T) {
+		const secretLine = "export SUPER_SECRET_TOKEN=hunter2"
+		configYAML := "license: none\nswatches:\n  - path: .envrc\n    alteration: first-fit\n  - path: cubic.yaml\n    alteration: first-fit\n"
+		tc := setupAlterTest(t, configYAML, WithNoRepo())
+		writeOnDisk(t, tc.Dir, ".envrc", []byte(secretLine+"\n"))
+		writeOnDisk(t, tc.Dir, "cubic.yaml", []byte("custom: true\n"))
+		before := pagesAcceptanceSnapshot(t, tc.Dir)
+
+		cfg := loadTestConfig(t, tc.Dir)
+		report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+		if err != nil {
+			t.Fatalf("Execute(Diff) error = %v", err)
+		}
+		const wantOmit = "diff omitted for .envrc: local direnv file differs from Tailor template (use --include-envrc to print lines)"
+		if !strings.Contains(report.Diff, wantOmit) {
+			t.Fatalf("report.Diff missing .envrc omission:\n%s", report.Diff)
+		}
+		if strings.Contains(report.Diff, secretLine) || strings.Contains(report.Diff, "hunter2") {
+			t.Fatalf("default baste --diff leaked .envrc content:\n%s", report.Diff)
+		}
+		if strings.Contains(report.Diff, "warning: review .envrc") {
+			t.Fatalf("default baste --diff unexpectedly emitted .envrc review warning:\n%s", report.Diff)
+		}
+		if !strings.Contains(report.Diff, "--- a/cubic.yaml\n+++ b/cubic.yaml (tailor)\n") {
+			t.Fatalf("report.Diff missing cubic.yaml unified diff:\n%s", report.Diff)
+		}
+
+		// Opt-in with IncludeEnvrc prints the diff and the review warning.
+		reportIncluded, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true, IncludeEnvrc: true})
+		if err != nil {
+			t.Fatalf("Execute(Diff+IncludeEnvrc) error = %v", err)
+		}
+		if !strings.Contains(reportIncluded.Diff, "--- a/.envrc\n+++ b/.envrc (tailor)\n") {
+			t.Fatalf("reportIncluded.Diff missing .envrc unified diff:\n%s", reportIncluded.Diff)
+		}
+		if !strings.Contains(reportIncluded.Diff, "-"+secretLine+"\n") {
+			t.Fatalf("reportIncluded.Diff missing .envrc line:\n%s", reportIncluded.Diff)
+		}
+		const wantWarn = "warning: review .envrc before sharing output or running direnv allow"
+		if !strings.Contains(reportIncluded.Diff, wantWarn) {
+			t.Fatalf("reportIncluded.Diff missing direnv review warning:\n%s", reportIncluded.Diff)
+		}
+
+		// Neither preview wrote anything to disk.
+		if !reflect.DeepEqual(before, pagesAcceptanceSnapshot(t, tc.Dir)) {
+			t.Fatal("baste --diff modified files on disk")
+		}
+	})
+
+	t.Run("all matching ordinary first-fit swatches emit summary line and no diff or envrc omission", func(t *testing.T) {
+		configYAML := "license: none\nswatches:\n  - path: .envrc\n    alteration: first-fit\n  - path: cubic.yaml\n    alteration: first-fit\n"
+		tc := setupAlterTest(t, configYAML, WithNoRepo())
+		writeOnDisk(t, tc.Dir, ".envrc", mustContent(t, ".envrc"))
+		writeOnDisk(t, tc.Dir, "cubic.yaml", mustContent(t, "cubic.yaml"))
+
+		cfg := loadTestConfig(t, tc.Dir)
+		for _, includeEnvrc := range []bool{false, true} {
+			report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true, IncludeEnvrc: includeEnvrc})
+			if err != nil {
+				t.Fatalf("Execute(includeEnvrc=%v) error = %v", includeEnvrc, err)
+			}
+			const want = "All existing ordinary first-fit swatches match the current Tailor templates.\n"
+			if report.Diff != want {
+				t.Fatalf("includeEnvrc=%v: report.Diff = %q, want %q", includeEnvrc, report.Diff, want)
+			}
+		}
+	})
+
+	t.Run("symlink is unfollowed without diff and FIFO returns hard error", func(t *testing.T) {
+		configYAML := "license: none\nswatches:\n  - path: cubic.yaml\n    alteration: first-fit\n"
+		tc := setupAlterTest(t, configYAML, WithNoRepo())
+		outside := t.TempDir()
+		writeOnDisk(t, outside, "secret.yaml", []byte("outside-secret-value\n"))
+		symlinkOrSkip(t, filepath.Join(outside, "secret.yaml"), filepath.Join(tc.Dir, "cubic.yaml"))
+
+		cfg := loadTestConfig(t, tc.Dir)
+		report, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+		if err != nil {
+			t.Fatalf("Execute(Diff) on destination symlink error = %v", err)
+		}
+		if !strings.Contains(report.Plain, "would copy:") || !strings.Contains(report.Plain, "cubic.yaml") {
+			t.Fatalf("report.Plain = %q, want would copy for symlink destination", report.Plain)
+		}
+		if strings.Contains(report.Diff, "outside-secret-value") || strings.Contains(report.Diff, "--- a/cubic.yaml") {
+			t.Fatalf("symlink destination leaked into report.Diff:\n%s", report.Diff)
+		}
+		if info, lstatErr := os.Lstat(filepath.Join(tc.Dir, "cubic.yaml")); lstatErr != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("baste --diff altered destination symlink: info=%v err=%v", info, lstatErr)
+		}
+
+		// FIFO destination fails hard without blocking or reading the pipe.
+		fifoTC := setupAlterTest(t, configYAML, WithNoRepo())
+		testMkfifo(t, filepath.Join(fifoTC.Dir, "cubic.yaml"))
+		fifoCfg := loadTestConfig(t, fifoTC.Dir)
+		_, err = alter.Execute(fifoCfg, fifoTC.Dir, alter.DryRun, fifoTC.Client, nil, alter.Options{Diff: true})
+		if err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+			t.Fatalf("FIFO error = %v, want non-regular file error", err)
+		}
+	})
+
+	t.Run("non-Git determinism and no diff outside DryRun with Diff", func(t *testing.T) {
+		configYAML := "license: none\nswatches:\n  - path: cubic.yaml\n    alteration: first-fit\n"
+		tc := setupAlterTest(t, configYAML, WithNoRepo())
+		writeOnDisk(t, tc.Dir, "cubic.yaml", []byte("custom: 1\n"))
+		before := pagesAcceptanceSnapshot(t, tc.Dir)
+
+		cfg := loadTestConfig(t, tc.Dir)
+		first, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+		if err != nil {
+			t.Fatalf("first Execute(Diff) error = %v", err)
+		}
+		second, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{Diff: true})
+		if err != nil {
+			t.Fatalf("second Execute(Diff) error = %v", err)
+		}
+		if first.Diff == "" || first.Diff != second.Diff {
+			t.Fatalf("non-Git diff was empty or non-deterministic:\nfirst=%q\nsecond=%q", first.Diff, second.Diff)
+		}
+		if !reflect.DeepEqual(before, pagesAcceptanceSnapshot(t, tc.Dir)) {
+			t.Fatal("baste --diff wrote files in non-Git directory")
+		}
+		if calls := tc.MutatingCalls(); len(calls) != 0 {
+			t.Fatalf("baste --diff made mutating API calls: %v", calls)
+		}
+
+		// DryRun without Diff produces no diff section.
+		noDiff, err := alter.Execute(cfg, tc.Dir, alter.DryRun, tc.Client, nil, alter.Options{})
+		if err != nil {
+			t.Fatalf("Execute(no Diff) error = %v", err)
+		}
+		if noDiff.Diff != "" {
+			t.Fatalf("DryRun without Diff produced report.Diff = %q", noDiff.Diff)
+		}
+
+		// Apply and Recut never produce report.Diff even if Options.Diff is set.
+		for _, mode := range []alter.ApplyMode{alter.Apply, alter.Recut} {
+			modeTC := setupAlterTest(t, configYAML, WithNoRepo())
+			writeOnDisk(t, modeTC.Dir, "cubic.yaml", []byte("custom: 1\n"))
+			modeCfg := loadTestConfig(t, modeTC.Dir)
+			rep, err := alter.Execute(modeCfg, modeTC.Dir, mode, modeTC.Client, nil, alter.Options{Diff: true})
+			if err != nil {
+				t.Fatalf("Execute(mode=%v) error = %v", mode, err)
+			}
+			if rep.Diff != "" {
+				t.Fatalf("mode=%v produced report.Diff = %q, want empty", mode, rep.Diff)
+			}
+		}
+	})
+}
