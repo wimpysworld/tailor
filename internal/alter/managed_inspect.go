@@ -14,7 +14,11 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-const managedInspectionLimit = 1 << 20
+const (
+	managedInspectionLimit       = 1 << 20
+	managedInspectCauseSizeLimit = "the file exceeds the 1 MiB inspection limit"
+	managedInspectCauseChanged   = "the file changed during inspection"
+)
 
 type managedSetupState uint8
 
@@ -37,7 +41,7 @@ func readManagedInspection(dir, name string) ([]byte, string) {
 	if dir == "" {
 		return nil, "the project directory was not supplied"
 	}
-	if strings.Contains(name, "\\") || !filepath.IsLocal(name) || path.Clean(name) != name {
+	if !isManagedInspectionPath(name) {
 		return nil, "the path is not a local clean path"
 	}
 	root, err := os.OpenRoot(dir)
@@ -45,6 +49,20 @@ func readManagedInspection(dir, name string) ([]byte, string) {
 		return nil, "the project directory cannot be opened"
 	}
 	defer func() { _ = root.Close() }()
+	return readManagedInspectionFromRoot(root, name)
+}
+
+func isManagedInspectionPath(name string) bool {
+	return !strings.Contains(name, "\\") && filepath.IsLocal(name) && path.Clean(name) == name
+}
+
+func readManagedInspectionFromRoot(root *os.Root, name string) ([]byte, string) {
+	if root == nil {
+		return nil, "the project directory cannot be opened"
+	}
+	if !isManagedInspectionPath(name) {
+		return nil, "the path is not a local clean path"
+	}
 	current := ""
 	parts := strings.Split(name, "/")
 	for index, part := range parts {
@@ -76,19 +94,19 @@ func readManagedInspection(dir, name string) ([]byte, string) {
 		return nil, "the opened file is not regular"
 	}
 	if before.Size() > managedInspectionLimit {
-		return nil, "the file exceeds the 1 MiB inspection limit"
+		return nil, managedInspectCauseSizeLimit
 	}
 	content, err := io.ReadAll(io.LimitReader(file, managedInspectionLimit+1))
 	if err != nil {
 		return nil, "the file cannot be read"
 	}
 	if len(content) > managedInspectionLimit {
-		return nil, "the file exceeds the 1 MiB inspection limit"
+		return nil, managedInspectCauseSizeLimit
 	}
 	after, err := file.Stat()
 	currentInfo, pathErr := root.Lstat(name)
-	if err != nil || pathErr != nil || !os.SameFile(before, currentInfo) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-		return nil, "the file changed during inspection"
+	if err != nil || pathErr != nil || !os.SameFile(before, currentInfo) || before.Size() != after.Size() || int64(len(content)) != before.Size() || !before.ModTime().Equal(after.ModTime()) {
+		return nil, managedInspectCauseChanged
 	}
 	return content, ""
 }

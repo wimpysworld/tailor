@@ -1310,6 +1310,8 @@ Previews what `alter` would do without making any changes.
 
 ```bash
 tailor baste
+tailor baste --diff
+tailor baste --diff --include-envrc
 ```
 
 Behaviour:
@@ -1426,12 +1428,97 @@ skipped:                                .github/pull_request_template.md (mode n
 `would overwrite` - `always` swatch whose embedded content differs from the on-disk file.
 `overwritten` - `alter` or `alter --recut` overwrote the swatch.
 `no change` - `always` swatch other than `.tailor.yml` whose resolved embedded content matches the on-disk file. Existing `first-fit` swatches always produce `skipped: <path> (first-fit, exists)`, never `no change`. A token-bearing swatch configured as `always` participates in the normal SHA-256 comparison after token resolution.
-`skipped: <path> (first-fit, exists)` - `first-fit` swatch whose destination already exists. Tailor does not compare the content.
+`skipped: <path> (first-fit, exists)` - `first-fit` swatch whose destination already exists. Without `--diff`, Tailor does not compare the content. With `--diff`, Tailor keeps this result in the standard report and evaluates eligible ordinary swatches in the appended diff section below.
 `skipped: <path> (mode never)` - swatch with `alteration: never`. Tailor skips the swatch in all three commands.
 
 File results put actionable categories first: update, remove, copy, and overwrite. Informational categories follow: `no change`, then `skipped`. First-fit skip results precede never-mode skip results. Entries are sorted lexicographically by path within each category and reason. The planned or completed tense does not change this order.
 
 The category label width is computed dynamically from the longest label in the full output, with a minimum of 37 characters. Access-warning annotations can increase the width.
+
+#### First-fit diff preview
+
+`tailor baste --diff` runs a stateless, read-only two-way comparison between existing on-disk files and the current rendered Tailor templates. It writes no files, stores no state under Git or user directories, and works outside Git repositories.
+
+**Flags and usage errors**:
+
+- `--diff` and `--include-envrc` exist only on `baste`. All other commands reject them.
+- `baste` rejects `--path`.
+- `--include-envrc` without `--diff` exits with `--include-envrc requires --diff`.
+- `--diff` with `--quiet` (with or without `--include-envrc`) exits with `--diff cannot be combined with --quiet`.
+- Tailor validates these flag rules before repository discovery and GitHub authentication.
+
+**Eligible and excluded swatches**:
+
+`--diff` evaluates active, policy-passing existing ordinary `first-fit` swatches that produce `skipped: <path> (first-fit, exists)` in `baste`. This set covers the 13 default ordinary `first-fit` swatches (`.envrc`, `cubic.yaml`, `.oxlintrc.json`, `.prettierrc.json`, `.prettierignore`, `ruff.toml`, `pyrightconfig.json`, `.golangci.yml`, `.goreleaser.yaml`, `Dockerfile`, `.github/workflows/build-go.yml`, `.github/FUNDING.yml`, and `.github/ISSUE_TEMPLATE/config.yml`) plus any ordinary swatch that the user reclassified to `first-fit` in `.tailor.yml`.
+
+Active JavaScript and Python policy guards still apply, so swatches skipped by a policy guard are not diffed. The main report keeps every `skipped: <path> (first-fit, exists)` result unchanged so existing guidance (such as `.envrc` reload guidance) still triggers.
+
+`--diff` excludes all other files:
+
+- Protected roots: `flake.nix`, `justfile`, and `.gitignore`
+- Owned Dependabot configuration: `.github/dependabot.yml`
+- Shell starters: `.shellcheckrc` and `.editorconfig`
+- Static Pages starters: `pages/index.html`, `pages/style.css`, `pages/theme.js`, and `pages/icon.svg`
+- Wiki starters: `wiki/Home.md`, `wiki/_Sidebar.md`, and `wiki/_Footer.md`
+- Licence file: `LICENSE`
+- MCP shared starters: `.mcp.json`, `.codex/config.toml`, `opencode.json`, and `.pi/mcp.json`
+- Tailor configuration: `.tailor.yml`
+
+**Non-fatal Go preview fallback**:
+
+During `baste --diff`, existing `first-fit` `.goreleaser.yaml` and `.github/workflows/build-go.yml` use non-fatal preview rendering. If Go executable discovery fails, a prerequisite regular file is absent, template rendering fails, or GitHub default-branch metadata is unavailable, Tailor records a fixed-category `diff skipped` entry instead of stopping `baste`. Missing or `always` Go targets (and `--recut`) keep their existing hard errors.
+
+**Output placement and format**:
+
+In both `--format=auto` and `--format=plain`, Tailor prints a blank line followed by the diff section on standard output after the standard report. Entries appear in lexicographic path order, separated by a blank line.
+
+Unified diffs use `--- a/<path>` and `+++ b/<path> (tailor)` headers, 3 context lines, preserved CRLF versus LF line endings, and `\ No newline at end of file` markers where needed. Byte-identical files are omitted. When every evaluated ordinary `first-fit` swatch matches its current template, Tailor prints:
+
+```text
+All existing ordinary first-fit swatches match the current Tailor templates.
+```
+
+Every emitted line in the diff section passes through `termtext.EscapeControlText`.
+
+**`.envrc` redaction**:
+
+Local `.envrc` files can hold environment overrides or secrets. Without `--include-envrc`, a differing `.envrc` prints no diff lines and instead emits:
+
+```text
+diff omitted for .envrc: local direnv file differs from Tailor template (use --include-envrc to print lines)
+```
+
+A byte-identical `.envrc` is omitted like any other matching file. Passing `--include-envrc` prints the unified diff for `.envrc`, followed by:
+
+```text
+warning: review .envrc before sharing output or running direnv allow
+```
+
+**Inspection safety, resource limits, and skip categories**:
+
+Tailor inspects each local file through a rooted filesystem handle (`os.Root`) opened with `O_NOFOLLOW`. It verifies post-open `IsRegular()` before `io.LimitReader`, enforces a `1 MiB` (`1,048,576` bytes) cap on both the local input and the rendered template candidate, and rechecks `os.SameFile`, file size, and modification time after reading.
+
+The diff engine runs in pure Go with bounded memory and output:
+
+- Rejects NUL (`0x00`) bytes and invalid UTF-8 in either input.
+- Caps each input at `16,384` lines.
+- Interns unique lines to `uint32` identifiers and rejects line-count deltas greater than `1024` before trace allocation.
+- Bounds the Myers edit distance at `maxEditDistance = 1024` using a triangular `int32` trace (`d + 1` reachable diagonals per step, at most `525,825` elements, under `4 MiB`).
+- Caps sanitised unified diff output at `1 MiB` (`1,048,576` bytes) per file.
+
+When Tailor cannot diff an eligible file, it emits `diff skipped for <path>: <reason>` using one of 11 fixed non-secret categories, without interpolating raw OS, parser, or API error strings:
+
+- `binary content`
+- `invalid UTF-8`
+- `size limit exceeded`
+- `line limit exceeded`
+- `diff output limit exceeded`
+- `edit distance limit exceeded`
+- `file unreadable`
+- `file changed during inspection`
+- `Go discovery failed`
+- `template render failed`
+- `GitHub metadata unavailable`
 
 ### `revert`
 
@@ -2042,7 +2129,7 @@ The loader conditionally imports available fragments. The core owns `build`, `te
 
 ## Implementation Notes
 
-1. **Overwrite detection**: SHA-256 hash comparison between the embedded swatch content (from the tailor binary) and the on-disk target file. SHA-256 comparison applies only to ordinary `always` swatches; `first-fit` swatches are skipped entirely if the destination exists, with no comparison performed. The on-disk file is overwritten only when this comparison shows a difference. For a token-bearing swatch configured as `always`, Tailor resolves the token before the hash comparison. `.tailor.yml` uses append-only config merging instead of a content hash. `--recut` bypasses the hash comparison for ordinary `always` and `first-fit` swatches, but still skips `never` swatches. Protected development roots, existing wiki pages, and static Pages starter files remain unchanged.
+1. **Overwrite detection**: SHA-256 hash comparison between the embedded swatch content (from the tailor binary) and the on-disk target file. SHA-256 comparison applies only to ordinary `always` swatches; `first-fit` swatches are skipped entirely if the destination exists, with no comparison performed (except for the read-only diff preview under `baste --diff` described in Note 10). The on-disk file is overwritten only when this comparison shows a difference. For a token-bearing swatch configured as `always`, Tailor resolves the token before the hash comparison. `.tailor.yml` uses append-only config merging instead of a content hash. `--recut` bypasses the hash comparison for ordinary `always` and `first-fit` swatches, but still skips `never` swatches. Protected development roots, existing wiki pages, and static Pages starter files remain unchanged.
 2. **Interpolation (FUNDING.yml, SECURITY.md, and issue template config)**: These three swatches use token substitution. `.github/FUNDING.yml` has `{{GITHUB_USERNAME}}` substituted at `alter` time from `GET /user`. `SECURITY.md` has `{{ADVISORY_URL}}` constructed from the repository context (owner/name). If no GitHub repository context exists, the token is left unsubstituted and resolved on a subsequent run. `.github/ISSUE_TEMPLATE/config.yml` has `{{SUPPORT_URL}}` constructed from the repository context, which produces `https://github.com/<owner>/<name>/blob/HEAD/SUPPORT.md`. If no GitHub repository context exists, the token is left unsubstituted. No per-swatch configuration is required. Licences are fetched via `GET /licenses/{id}` and written verbatim. Licences do not use token substitution.
 3. **No versioning**: No swatch versions, always uses swatches from current tailor binary. Upgrading tailor will cause all `always` swatches to be re-evaluated against the new embedded content; files whose swatch content has changed will be overwritten on the next `alter` run.
 4. **No global state**: All state is per-project in `.tailor.yml`
@@ -2051,3 +2138,4 @@ The loader conditionally imports available fragments. The core owns `build`, `te
 7. **CLI parsing**: [Kong](https://github.com/alecthomas/kong) is used as the command line parser.
 8. **Repository settings via API**: Repository settings are applied via `PATCH /repos/{owner}/{repo}` with a JSON body constructed from the `repository` section of `.tailor.yml`, plus separate API calls for security features, topics, and Actions workflow permissions. The `secret_scanning`, `secret_scanning_push_protection`, and `secret_scanning_non_provider_patterns` fields travel in the `security_and_analysis` object of the same PATCH body. The top-level `actions` section uses separate endpoints for core permissions, selected actions, artifact and log retention, and fork pull request contributor approval. The top-level `code_scanning` and `code_quality` sections use the code scanning default setup and Code Quality setup endpoints. The top-level `ruleset` section uses the repository rulesets endpoints (list, get, `POST`, and `PUT` on `/repos/{owner}/{repo}/rulesets`), plus `GET /apps/{app_slug}` and `GET /orgs/{owner}/teams/{team_slug}` to resolve `app` and `team` bypass-actor shorthands. Field names map directly to the GitHub REST API without translation, except for the `rules` map with its `enabled` keys and the optional `role`, `app`, and `team` shorthands in `bypass_actors`. Current settings are read via `GET /repos/{owner}/{repo}` and the relevant separate endpoints for `baste` comparison. All API calls use `go-gh`'s pre-authenticated REST client.
 9. **Execution order**: after config parsing, `alter` removes retired entries in memory before authentication. It then normalises the security prerequisites (automated security fixes, secret scanning push protection, and secret scanning non-provider patterns) and emits their warnings before validation. Next, it completes Dependabot preflight, required Go discovery, Pages preparation, and the managed-file preflight before token verification with `GET /user`. It completes Pages and local wiki safety checks and renders any required Go builder workflow before wiki enablement. In a Git worktree, before each revertable remote API write (starting with early `has_wiki: true` enablement and continuing through repository settings, immutable releases, Actions policy, code scanning, Code Quality, the ruleset, labels, variables, and Pages `homepage` updates), it captures pre-apply live values and atomically updates `<gitDir>/tailor/api-snapshots/latest.json` for `tailor revert`. For a declared public wiki, it enables `has_wiki` through the API if needed, then checks remote readiness, local adoption and pending imports. An eligible import runs automatically and completes before normal alterations. A confirmed empty wiki is not a blocker. A blocker stops remaining writes. Confirmed enablement and completed import writes remain. After readiness passes, it writes the changed config once and removes present retired workflow files. The same `GET /user` response resolves `{{GITHUB_USERNAME}}`, so verification adds no extra API call. It then applies repository settings, immutable releases, Actions policy, code scanning, Code Quality, the ruleset, labels, variables, Pages, wiki files, and the licence. In the swatch stage, it publishes Dependabot first, then managed development files and ordinary swatches. Pages files follow. `baste` uses `DryRun`. It reports wiki import plans and readiness blockers and continues the full preview, but writes and removes nothing. `alter` uses `Apply`, and `alter --recut` uses `Recut`.
+10. **Stateless first-fit diff engine (`baste --diff`)**: `internal/alter/diff.go` implements a self-contained pure-Go Myers unified diff with zero external diff dependencies and no disk writes. Local file reads reuse `readManagedInspectionFromRoot` (`os.Root` with `O_NOFOLLOW`, post-open `IsRegular()` before `io.LimitReader`, `1 MiB` size cap, and post-read `os.SameFile`, size, and modification-time checks). Inputs are capped at `1 MiB` and `16,384` lines, checked for NUL bytes and valid UTF-8, interned to `uint32` line IDs, and pre-checked against `maxEditDistance = 1024` before allocating a triangular `int32` trace of at most `525,825` elements (under `4 MiB`). Sanitised unified diff output is capped at `1 MiB`, and every emitted line passes through `termtext.EscapeControlText`. When `baste --diff` runs, `prepareGoSwatches` and `resolveGoBuilder` enable non-fatal preview fallbacks for existing `first-fit` `.goreleaser.yaml` and `.github/workflows/build-go.yml` targets, mapping failures to the fixed non-secret `diff skipped` categories while keeping hard errors for missing or `always` Go targets.

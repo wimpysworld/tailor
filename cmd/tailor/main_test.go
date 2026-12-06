@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/cli/go-gh/v2/pkg/api"
+	"github.com/cli/go-gh/v2/pkg/repository"
 	"github.com/wimpysworld/tailor/internal/alter"
 	"github.com/wimpysworld/tailor/internal/config"
 	"github.com/wimpysworld/tailor/internal/gh"
@@ -1577,5 +1578,124 @@ func TestFitImportInvalidTargets(t *testing.T) {
 			t.Fatal("fit --import overwrote existing .tailor.yml")
 		}
 		requireFileContent(t, filepath.Join(dir, ".tailor.yml"), original)
+	})
+}
+
+func TestBasteDiffCLI(t *testing.T) {
+	t.Run("invalid flag combinations and unsupported flags fail before auth or repo lookup", func(t *testing.T) {
+		t.Cleanup(gh.SetTokenForHostFunc(func(string) (string, string) {
+			t.Fatal("invalid CLI flags resolved authentication")
+			return "", ""
+		}))
+		t.Cleanup(gh.SetCurrentRepoFunc(func(string) (repository.Repository, error) {
+			t.Fatal("invalid CLI flags resolved repository context")
+			return repository.Repository{}, nil
+		}))
+		t.Cleanup(gh.SetNewRESTClientFunc(func(string) (*api.RESTClient, error) {
+			t.Fatal("invalid CLI flags created a GitHub client")
+			return nil, nil
+		}))
+
+		cases := []struct {
+			name    string
+			args    []string
+			wantErr string
+		}{
+			{name: "include-envrc without diff", args: []string{"baste", "--include-envrc"}, wantErr: "--include-envrc requires --diff"},
+			{name: "diff with quiet after", args: []string{"baste", "--diff", "--quiet"}, wantErr: "--diff cannot be combined with --quiet"},
+			{name: "diff with quiet before", args: []string{"--quiet", "baste", "--diff"}, wantErr: "--diff cannot be combined with --quiet"},
+			{name: "diff include-envrc quiet", args: []string{"baste", "--diff", "--include-envrc", "--quiet"}, wantErr: "--diff cannot be combined with --quiet"},
+			{name: "path rejected on baste", args: []string{"baste", "--path", "cubic.yaml"}, wantErr: "unknown flag --path"},
+			{name: "diff rejected on alter", args: []string{"alter", "--diff"}, wantErr: "unknown flag --diff"},
+			{name: "include-envrc rejected on alter", args: []string{"alter", "--include-envrc"}, wantErr: "unknown flag --include-envrc"},
+			{name: "diff rejected on fit", args: []string{"fit", "proj", "--diff"}, wantErr: "unknown flag --diff"},
+			{name: "include-envrc rejected on fit", args: []string{"fit", "proj", "--include-envrc"}, wantErr: "unknown flag --include-envrc"},
+			{name: "diff rejected on measure", args: []string{"measure", "--diff"}, wantErr: "unknown flag --diff"},
+			{name: "include-envrc rejected on measure", args: []string{"measure", "--include-envrc"}, wantErr: "unknown flag --include-envrc"},
+			{name: "diff rejected on docket", args: []string{"docket", "--diff"}, wantErr: "unknown flag --diff"},
+			{name: "include-envrc rejected on docket", args: []string{"docket", "--include-envrc"}, wantErr: "unknown flag --include-envrc"},
+			{name: "diff rejected on revert", args: []string{"revert", "--diff"}, wantErr: "unknown flag --diff"},
+			{name: "include-envrc rejected on revert", args: []string{"revert", "--include-envrc"}, wantErr: "unknown flag --include-envrc"},
+			{name: "diff rejected on social", args: []string{"social", "--diff"}, wantErr: "unknown flag --diff"},
+			{name: "include-envrc rejected on social", args: []string{"social", "--include-envrc"}, wantErr: "unknown flag --include-envrc"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var stdout, stderr strings.Builder
+				code := run(tc.args, &stdout, &stderr)
+				if code == 0 {
+					t.Fatalf("run(%v) = 0, want non-zero", tc.args)
+				}
+				if !strings.Contains(stderr.String(), tc.wantErr) {
+					t.Errorf("stderr = %q, want substring %q", stderr.String(), tc.wantErr)
+				}
+			})
+		}
+	})
+
+	t.Run("appends blank line and diff section in both auto and plain modes", func(t *testing.T) {
+		fakeNoRepoAuth(t)
+		dir := t.TempDir()
+		testutil.WriteConfig(t, dir, "license: none\nswatches:\n  - path: .envrc\n    alteration: first-fit\n  - path: cubic.yaml\n    alteration: first-fit\n")
+		testutil.WriteFile(t, dir, ".envrc", "export CLI_SECRET=do-not-print\n")
+		testutil.WriteFile(t, dir, "cubic.yaml", "custom: local\n")
+		t.Chdir(dir)
+
+		const wantOmit = "diff omitted for .envrc: local direnv file differs from Tailor template (use --include-envrc to print lines)"
+		const wantHeader = "--- a/cubic.yaml\n+++ b/cubic.yaml (tailor)\n"
+
+		for _, format := range []string{"auto", "plain"} {
+			t.Run("default/"+format, func(t *testing.T) {
+				var stdout, stderr strings.Builder
+				code := run([]string{"baste", "--diff", "--format=" + format}, &stdout, &stderr)
+				if code != 0 {
+					t.Fatalf("run() = %d, want 0; stderr: %s", code, stderr.String())
+				}
+				out := stdout.String()
+				sep := "\n\n" + wantOmit + "\n\n" + wantHeader
+				idx := strings.Index(out, sep)
+				if idx <= 0 {
+					t.Fatalf("format=%s stdout missing blank-line-separated diff section:\n%q", format, out)
+				}
+				if strings.Contains(out, "CLI_SECRET") || strings.Contains(out, "do-not-print") {
+					t.Fatalf("format=%s stdout leaked .envrc content:\n%s", format, out)
+				}
+				if !strings.HasSuffix(out, "\n") {
+					t.Errorf("format=%s stdout missing trailing newline", format)
+				}
+			})
+		}
+
+		t.Run("include-envrc/plain", func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			code := run([]string{"baste", "--diff", "--include-envrc", "--format=plain"}, &stdout, &stderr)
+			if code != 0 {
+				t.Fatalf("run() = %d, want 0; stderr: %s", code, stderr.String())
+			}
+			out := stdout.String()
+			if !strings.Contains(out, "\n\n--- a/.envrc\n+++ b/.envrc (tailor)\n") {
+				t.Fatalf("stdout missing blank-line-separated .envrc diff:\n%q", out)
+			}
+			if !strings.Contains(out, "-export CLI_SECRET=do-not-print\n") {
+				t.Fatalf("stdout missing .envrc diff line:\n%s", out)
+			}
+			if !strings.Contains(out, "warning: review .envrc before sharing output or running direnv allow\n") {
+				t.Fatalf("stdout missing .envrc review warning:\n%s", out)
+			}
+		})
+
+		t.Run("without-diff/plain", func(t *testing.T) {
+			var stdout, stderr strings.Builder
+			code := run([]string{"baste", "--format=plain"}, &stdout, &stderr)
+			if code != 0 {
+				t.Fatalf("run() = %d, want 0; stderr: %s", code, stderr.String())
+			}
+			out := stdout.String()
+			for _, unwanted := range []string{"--- a/", "diff omitted", "All existing ordinary first-fit swatches match"} {
+				if strings.Contains(out, unwanted) {
+					t.Errorf("baste without --diff unexpectedly contains %q:\n%s", unwanted, out)
+				}
+			}
+		})
 	})
 }

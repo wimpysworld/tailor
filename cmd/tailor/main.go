@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/alecthomas/kong"
@@ -324,6 +325,10 @@ func (a *AlterCmd) Run() error {
 
 // BasteCmd previews what alter would do without making any changes.
 type BasteCmd struct {
+	Diff         bool `help:"Preview unified diffs for differing ordinary first-fit swatches."`
+	IncludeEnvrc bool `name:"include-envrc" help:"Include .envrc lines in baste --diff output."`
+
+	quiet  bool
 	stdout io.Writer
 	stderr io.Writer
 	output *output.Policy
@@ -331,7 +336,16 @@ type BasteCmd struct {
 
 // Run executes the baste command.
 func (b *BasteCmd) Run() error {
-	return runAlterWithPolicy(alter.DryRun, b.output, b.stdout, b.stderr)
+	if b.IncludeEnvrc && !b.Diff {
+		return fmt.Errorf("--include-envrc requires --diff")
+	}
+	if b.Diff && b.quiet {
+		return fmt.Errorf("--diff cannot be combined with --quiet")
+	}
+	return runAlterWithOptions(alter.DryRun, b.output, b.stdout, b.stderr, alter.Options{
+		Diff:         b.Diff,
+		IncludeEnvrc: b.IncludeEnvrc,
+	})
 }
 
 // RevertCmd restores GitHub repository settings captured before the last mutating alter.
@@ -452,6 +466,13 @@ func runAlterWithOptions(mode alter.ApplyMode, policy *output.Policy, stdout, st
 	report, err := alter.Execute(cfg, dir, mode, nil, stderr, options)
 	progress.Stop()
 	policy.Print(report.Document, report.Plain)
+	if report.Diff != "" {
+		out := policy.Stdout()
+		fmt.Fprint(out, "\n"+report.Diff)
+		if !strings.HasSuffix(report.Diff, "\n") {
+			fmt.Fprintln(out)
+		}
+	}
 	return err
 }
 
@@ -706,6 +727,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	cli.Alter.stdout = stdout
 	cli.Alter.stderr = stderr
 	cli.Alter.output = policy
+	cli.Baste.quiet = cli.Quiet
 	cli.Baste.stdout = stdout
 	cli.Baste.stderr = stderr
 	cli.Baste.output = policy

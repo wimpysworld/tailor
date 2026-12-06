@@ -38,7 +38,9 @@ func stageLabel(mode ApplyMode, dryRun, mutation string) string {
 type Options struct {
 	Observer func(output.StageEvent)
 	// AdoptWiki is accepted for compatibility and has no effect, because alter imports the wiki automatically.
-	AdoptWiki bool
+	AdoptWiki    bool
+	Diff         bool
+	IncludeEnvrc bool
 }
 
 func (o Options) stage(id, label, phase string) {
@@ -154,7 +156,8 @@ func executeWithHooks(cfg *config.Config, dir string, mode ApplyMode, client *ap
 			}
 		}
 	}
-	goContents, err := prepareGoSwatches(cfg, dir, mode, "")
+	previewExisting := mode == DryRun && options.Diff
+	goPrepared, err := prepareGoSwatches(cfg, dir, mode, "", previewExisting)
 	if err != nil {
 		return partial(err)
 	}
@@ -210,10 +213,10 @@ func executeWithHooks(cfg *config.Config, dir string, mode ApplyMode, client *ap
 		return partial(err)
 	}
 	options.stage("pages-preflight", stageLabel(mode, "Pages readiness checked", "Pages readiness updated"), "complete")
-	if err := resolveGoBuilder(goContents, cfg, target, pages); err != nil {
+	if err := resolveGoBuilder(&goPrepared, cfg, target, pages, previewExisting); err != nil {
 		return partial(err)
 	}
-	tokens := TokenContext{GitHubUsername: username, Owner: repo.Owner, Name: repo.Name, rendered: goContents}
+	tokens := TokenContext{GitHubUsername: username, Owner: repo.Owner, Name: repo.Name, rendered: goPrepared.contents, diffSkipped: goPrepared.diffSkipped}
 	options.stage("wiki-preflight", stageLabel(mode, "Checking wiki readiness", "Updating wiki readiness"), "start")
 	if err := preflightWikiWrites(cfg, dir, wikiDeclared, &tokens, managedExclusions); err != nil {
 		return partial(err)
@@ -339,7 +342,7 @@ func executeWithHooks(cfg *config.Config, dir string, mode ApplyMode, client *ap
 		}
 		return partial(managedErr)
 	}
-	processedSwatches, err := processSwatches(cfg, dir, mode, &tokens, managedExclusions)
+	processedSwatches, diffEntries, err := processSwatchesWithDiff(cfg, dir, mode, &tokens, managedExclusions, options)
 	swatchResults = append(swatchResults, processedSwatches...)
 	if err != nil {
 		return partial(err)
@@ -365,6 +368,9 @@ func executeWithHooks(cfg *config.Config, dir string, mode ApplyMode, client *ap
 		appendGuidance(&report, wiki.nextSteps, output.GuidanceRequired)
 	}
 	appendWikiImportReporting(&report, wiki, mode)
+	if previewExisting {
+		report.Diff = formatDiffSection(diffEntries)
+	}
 	options.stage("complete", "Complete", "complete")
 	return report, nil
 }
