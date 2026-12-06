@@ -179,7 +179,7 @@ Because `.envrc` can contain local environment variables or secrets, Tailor omit
 When you want to adopt upstream template changes into customised `first-fit` files:
 
 - For small or targeted changes, apply the edits manually from the `tailor baste --diff` output.
-- For large updates across several `first-fit` files, start from a clean Git working tree, run `tailor alter --recut`, and then use `git checkout -p` or `git add -p` to keep your local customisations while adopting the upstream changes.
+- For large updates across several `first-fit` files, start from a clean Git working tree, run `tailor alter --recut`, and use `git checkout -p` to restore your local customisations from `HEAD` while keeping the upstream changes.
 
 ## `revert`
 
