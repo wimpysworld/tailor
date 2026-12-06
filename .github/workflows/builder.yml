@@ -49,7 +49,7 @@ jobs:
           tmpfile=$(mktemp)
           trap 'rm -f "$tmpfile"' EXIT
 
-          if ! git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" -- > "$tmpfile"; then
+          if ! git diff --no-renames --name-only -z "${BASE_SHA}...${HEAD_SHA}" -- > "$tmpfile"; then
             echo "run_code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
