@@ -75,7 +75,7 @@ Repository settings, labels, and variables need a GitHub remote. Without one, Ta
 
    Follow the output for the current release, not memory. Rerun `tailor baste --verbose` until no required edit remains.
 9. Review the diff with the user, add new files to Git, and let the user commit.
-10. Run `tailor baste --diff` to check customised ordinary `first-fit` templates (`.github/workflows/build-go.yml`, `.golangci.yml`, `.goreleaser.yaml`) for upstream changes. Copy small edits by hand, or get approval to run `tailor alter --recut` on a clean working tree followed by `git checkout -p` or `git add -p`.
+10. Run `tailor baste --diff` to check all active ordinary `first-fit` templates for upstream changes (for example, `.github/workflows/build-go.yml`, `.golangci.yml`, `.goreleaser.yaml`, `Dockerfile`, Python or JavaScript configuration files, and `.envrc` drift notices). Copy small edits by hand. For larger updates, get approval to run `tailor alter --recut` on a clean working tree, then restore local customisations with `git checkout -p`.
 
 ## Enable the wiki
 
