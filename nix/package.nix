@@ -7,11 +7,11 @@ let
     else
       "0.0.0-${self.sourceInfo.shortRev or (self.sourceInfo.dirtyShortRev or "dirty")}";
 in
-pkgs.buildGo126Module {
+pkgs.buildGo127Module {
   pname = "tailor";
   inherit version;
   src = self;
-  vendorHash = "sha256-ar0Us2dGHSqJUollg1Sa7m8pzzfCTbUNbJej5fg6sqI=";
+  vendorHash = "sha256-jqqC5ays937OMkrG3QQNe56lJfTlfcSgVAdzvtkT0kU=";
   subPackages = [ "cmd/tailor" ];
   ldflags = [
     "-s"

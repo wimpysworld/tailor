@@ -163,8 +163,12 @@ jobs:
     permissions: {}
     steps:
       - name: Check results
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+        # A job that never gets a runner is "abandoned", a result that GitHub does not document.
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "Job results: ${RESULTS}"
+          echo "${RESULTS}" | jq -e 'all(. == "success" or . == "skipped")'
 
   snapshot:
     name: Snapshot 📦
