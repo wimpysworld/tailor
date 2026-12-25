@@ -1,6 +1,6 @@
 module github.com/wimpysworld/tailor
 
-go 1.26.7
+go 1.26.12
 
 require github.com/alecthomas/kong v1.17.0
 
@@ -12,7 +12,7 @@ require (
 	github.com/cli/go-gh/v2 v2.17.0
 	github.com/creack/pty v1.1.24
 	github.com/pelletier/go-toml/v2 v2.4.3
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
