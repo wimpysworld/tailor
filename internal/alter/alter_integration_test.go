@@ -611,6 +611,9 @@ swatches: []
 	}
 }
 
+// unlistedGuidance names every default file, for configurations that list none of them.
+const unlistedGuidance = "Optional: `.tailor.yml` does not list these Tailor files: `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `SUPPORT.md`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`. Add each file under `swatches` with `always` to use it, or with `never` to hide this message.\n"
+
 func expectedManagedHooks(output string) string {
 	for _, prefix := range []string{"would copy:                          ", "copied:                              ", "no change:                           "} {
 		output = strings.ReplaceAll(output, prefix+"nix/loader.nix\n", prefix+"nix/hooks.nix\n"+prefix+"nix/hooks/core.nix\n"+prefix+"nix/loader.nix\n"+prefix+"nix/ntrecord.nix\n")
@@ -683,7 +686,7 @@ swatches:
 			)
 			cfg := loadTestConfig(t, tc.Dir)
 			got := captureAlterRun(t, cfg, tc.Dir, tt.mode, tc.Client)
-			tt.want = expectedManagedHooks(tt.want)
+			tt.want = expectedManagedHooks(tt.want) + unlistedGuidance
 			if got != tt.want {
 				t.Errorf("alter.Run() output =\n%s\nwant:\n%s", got, tt.want)
 			}
@@ -2922,7 +2925,7 @@ swatches:
 
 			cfg := loadTestConfig(t, tc.Dir)
 			got := captureAlterRun(t, cfg, tc.Dir, tt.mode, tc.Client)
-			tt.wantOutput = expectedManagedHooks(tt.wantOutput)
+			tt.wantOutput = expectedManagedHooks(tt.wantOutput) + unlistedGuidance
 			if got != tt.wantOutput {
 				t.Errorf("alter.Run() output =\n%s\nwant:\n%s", got, tt.wantOutput)
 			}
@@ -3070,7 +3073,7 @@ swatches:
 		"copied:                              nix/loader.nix\n" +
 		"skipped:                             .github/dependabot.yml (not configured or mode never)\n" +
 		"Optional: review and add new Nix files to Git before using the development shell, because Nix flakes exclude untracked files: `nix/loader.nix`. Keep normal shell, direnv, SDK, extension, and client approvals.\n"
-	wantFirst = expectedManagedHooks(wantFirst)
+	wantFirst = expectedManagedHooks(wantFirst) + unlistedGuidance
 	if first != wantFirst {
 		t.Errorf("first alter.Run() output =\n%s\nwant:\n%s", first, wantFirst)
 	}
@@ -3080,7 +3083,7 @@ swatches:
 		"no change:                           just/tailor.just\n" +
 		"no change:                           nix/loader.nix\n" +
 		"skipped:                             .github/dependabot.yml (not configured or mode never)\n"
-	wantSecond = expectedManagedHooks(wantSecond)
+	wantSecond = expectedManagedHooks(wantSecond) + unlistedGuidance
 	if second != wantSecond {
 		t.Errorf("retry alter.Run() output = %q, want %q", second, wantSecond)
 	}

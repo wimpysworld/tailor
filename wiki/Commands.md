@@ -25,6 +25,8 @@ Default reports hide preserved and excluded details. Border-free concise output 
 
 Required guidance replaces generic final advice. In the terminal layout, required edits or final advice appear under `Next`. Optional and informational guidance follow `Next` under `Additional guidance` and do not replace the next action. Numbered steps retain their original numbering. For preserved roots and clients, Tailor suppresses instructions for detected setup. See [inspection limits and safety](Configuration#guidance-for-preserved-files). A detected entry is syntax evidence, not runtime acceptance.
 
+When `.tailor.yml` does not list a file that Tailor keeps current by default, `baste` and `alter` name it. This happens after an upgrade adds a file and the `.tailor.yml` entry uses `first-fit`. Add the file under `swatches` with `always` to use it, or with `never` to hide the message.
+
 Use `tailor --format=plain baste` when you need the legacy rows shown below. Guidance still reflects the inspected state.
 
 ## FFmpeg-statigo setup

@@ -349,6 +349,9 @@ func requireSwatchContent(t *testing.T, dir, path string) {
 	requireFileContent(t, filepath.Join(dir, path), string(want))
 }
 
+// unlistedGuidance names the default files that the setupSwatchCommandTest configuration leaves out.
+const unlistedGuidance = "Optional: `.tailor.yml` does not list these Tailor files: `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`. Add each file under `swatches` with `always` to use it, or with `never` to hide this message.\n"
+
 func TestRunBaste(t *testing.T) {
 	dir := setupSwatchCommandTest(t)
 
@@ -368,7 +371,8 @@ func TestRunBaste(t *testing.T) {
 		"skipped:                             .envrc (first-fit, exists)\n" +
 		"skipped:                             .github/dependabot.yml (not configured or mode never)\n" +
 		"skipped:                             .github/pull_request_template.md (mode never)\n" +
-		"Optional: review and add new Nix files to Git before using the development shell, because Nix flakes exclude untracked files: `nix/hooks.nix`, `nix/hooks/core.nix`, `nix/loader.nix`, `nix/ntrecord.nix`. Keep normal shell, direnv, SDK, extension, and client approvals.\n"
+		"Optional: review and add new Nix files to Git before using the development shell, because Nix flakes exclude untracked files: `nix/hooks.nix`, `nix/hooks/core.nix`, `nix/loader.nix`, `nix/ntrecord.nix`. Keep normal shell, direnv, SDK, extension, and client approvals.\n" +
+		unlistedGuidance
 	if stdout.String() != want {
 		t.Errorf("stdout =\n%s\nwant:\n%s", stdout.String(), want)
 	}
@@ -398,7 +402,8 @@ func TestRunAlter(t *testing.T) {
 		"skipped:                             .envrc (first-fit, exists)\n" +
 		"skipped:                             .github/dependabot.yml (not configured or mode never)\n" +
 		"skipped:                             .github/pull_request_template.md (mode never)\n" +
-		"Optional: review and add new Nix files to Git before using the development shell, because Nix flakes exclude untracked files: `nix/hooks.nix`, `nix/hooks/core.nix`, `nix/loader.nix`, `nix/ntrecord.nix`. Keep normal shell, direnv, SDK, extension, and client approvals.\n"
+		"Optional: review and add new Nix files to Git before using the development shell, because Nix flakes exclude untracked files: `nix/hooks.nix`, `nix/hooks/core.nix`, `nix/loader.nix`, `nix/ntrecord.nix`. Keep normal shell, direnv, SDK, extension, and client approvals.\n" +
+		unlistedGuidance
 	if stdout.String() != want {
 		t.Errorf("stdout =\n%s\nwant:\n%s", stdout.String(), want)
 	}
@@ -426,7 +431,8 @@ func TestRunAlterRecut(t *testing.T) {
 		"overwritten:                         .envrc\n" +
 		"skipped:                             .github/dependabot.yml (not configured or mode never)\n" +
 		"skipped:                             .github/pull_request_template.md (mode never)\n" +
-		"Optional: review and add new Nix files to Git before using the development shell, because Nix flakes exclude untracked files: `nix/hooks.nix`, `nix/hooks/core.nix`, `nix/loader.nix`, `nix/ntrecord.nix`. Keep normal shell, direnv, SDK, extension, and client approvals.\n"
+		"Optional: review and add new Nix files to Git before using the development shell, because Nix flakes exclude untracked files: `nix/hooks.nix`, `nix/hooks/core.nix`, `nix/loader.nix`, `nix/ntrecord.nix`. Keep normal shell, direnv, SDK, extension, and client approvals.\n" +
+		unlistedGuidance
 	if stdout.String() != want {
 		t.Errorf("stdout =\n%s\nwant:\n%s", stdout.String(), want)
 	}
