@@ -24,7 +24,7 @@ func TestPythonNixInterpreter(t *testing.T) {
   python3 = { identity = "selected"; withPackages = f:
     assert f { packaging = "packaging"; toPythonModule = x: x; } == [ "packaging" "audit" ];
     "/managed-python"; };
-  pip-audit.override = args: assert args.python3.identity == "selected"; "audit";
+  pip-audit.override = args: assert args.python3.identity == "selected"; { overridePythonAttrs = _: "audit"; };
   writeShellScriptBin = name: script:
     assert name == "tailor-python";
     assert builtins.match ".*exec /managed-python/bin/python3.*" script != null;
