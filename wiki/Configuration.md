@@ -117,7 +117,7 @@ Every managed development shell includes `nix/ntrecord.nix`. This fragment has n
 | --- | --- |
 | `ntrecord` | Records VHS-style tapes to GIF, MP4, WebM, text, or PNG frames. |
 | `ffmpeg` (`ffmpeg-headless`) | Converts recordings, for example to animated WebP. |
-| `gifsicle`, `gifski` | Optimise and encode GIFs. |
+| `gifsicle` | Optimises GIFs. |
 | `oxipng` | Optimises PNG frames and screenshots. |
 
 ntrecord is a pinned release binary for `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, and `aarch64-darwin`. On other systems the shell omits ntrecord and keeps the other tools.
