@@ -592,7 +592,7 @@ func TestGoWorkflowIsolationAndVulnerabilityChecks(t *testing.T) {
 	}
 }
 
-func TestGoWorkflowBuildsNixPackage(t *testing.T) {
+func TestGoWorkflowChecksNix(t *testing.T) {
 	data, err := swatch.Render(swatch.GoWorkflowDestination, swatch.Options{GoEnabled: true, DefaultBranch: "main"})
 	if err != nil {
 		t.Fatal(err)
@@ -605,8 +605,9 @@ func TestGoWorkflowBuildsNixPackage(t *testing.T) {
 	if err := yaml.Unmarshal(data, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	install, build := -1, -1
+	install, build, shell := -1, -1, -1
 	for index, step := range workflow.Jobs["test"].Steps {
+		guards := []string{"hashFiles('flake.nix') != ''", "runner.os != 'macOS' || runner.arch != 'X64'"}
 		switch step.Name {
 		case "Install Nix":
 			install = index
@@ -615,20 +616,26 @@ func TestGoWorkflowBuildsNixPackage(t *testing.T) {
 			}
 		case "Build Nix package":
 			build = index
+			guards = append(guards, "hashFiles('nix/package.nix') != ''")
 			if !strings.Contains(step.Run, "nix build --no-link .#default") || !strings.Contains(step.Run, "Skipping the Nix build") {
 				t.Fatalf("Nix build step = %q", step.Run)
+			}
+		case "Enter Nix development shell":
+			shell = index
+			if !strings.Contains(step.Run, "nix develop --command true") || !strings.Contains(step.Run, "Skipping the shell check") {
+				t.Fatalf("Nix shell step = %q", step.Run)
 			}
 		default:
 			continue
 		}
 		condition := strings.Join(strings.Fields(step.If), " ")
-		for _, guard := range []string{"hashFiles('flake.nix') != ''", "hashFiles('nix/package.nix') != ''", "runner.os != 'macOS' || runner.arch != 'X64'"} {
+		for _, guard := range guards {
 			if !strings.Contains(condition, guard) {
 				t.Errorf("%s lacks guard %q", step.Name, guard)
 			}
 		}
 	}
-	if install < 0 || build <= install {
-		t.Fatal("test job must install Nix before it builds the flake package")
+	if install < 0 || build <= install || shell <= install {
+		t.Fatal("test job must install Nix before it builds the package and enters the shell")
 	}
 }

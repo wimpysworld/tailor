@@ -237,6 +237,11 @@ jobs:
           runner.os != 'Windows'
           && (runner.os != 'macOS' || runner.arch != 'X64')
         run: nix build --no-link .#tailor
+      - name: Enter Nix development shell
+        if: >-
+          runner.os != 'Windows'
+          && (runner.os != 'macOS' || runner.arch != 'X64')
+        run: nix develop --command true
       - name: Test container
         if: runner.os == 'Linux'
         run: |

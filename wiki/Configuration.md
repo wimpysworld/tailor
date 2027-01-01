@@ -350,7 +350,7 @@ Go is opt-in. New configs use `false`. Existing configs without this setting rem
 |---|---|---|
 | `.golangci.yml` | Go lint configuration | `first-fit` |
 | `.goreleaser.yaml` | Executable builds, archives, native packages, container images, and GitHub Releases | `first-fit` |
-| `.github/workflows/build-go.yml` | Tests, lint checks, a Nix package build when `flake.nix` and `nix/package.nix` exist, pull request snapshots, and releases from version tags | `first-fit` |
+| `.github/workflows/build-go.yml` | Tests, lint checks, a Nix package build when `flake.nix` and `nix/package.nix` exist, a check that the development shell builds when `flake.nix` exists, pull request snapshots, and releases from version tags | `first-fit` |
 | `.github/workflows/tailor-vendor-hash.yml` | Fixes `vendorHash` in `nix/package.nix` on Dependabot Go pull requests | `always` |
 | `Dockerfile` | Non-root container image for each executable | `first-fit` |
 
