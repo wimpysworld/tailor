@@ -94,7 +94,7 @@ jobs:
           && (runner.os != 'macOS' || runner.arch != 'X64')
         run: |
           system=$(nix eval --impure --raw --expr builtins.currentSystem)
-          available=$(nix eval .#packages --apply "packages: (packages.\"${system}\" or { }) ? default")
+          available=$(nix eval --impure --expr "((builtins.getFlake (toString ./.)).packages.\"${system}\" or { }) ? default")
           if [[ "${available}" == true ]]; then
             nix build --no-link .#default
           else
@@ -106,7 +106,7 @@ jobs:
           && (runner.os != 'macOS' || runner.arch != 'X64')
         run: |
           system=$(nix eval --impure --raw --expr builtins.currentSystem)
-          available=$(nix eval .#devShells --apply "shells: (shells.\"${system}\" or { }) ? default")
+          available=$(nix eval --impure --expr "((builtins.getFlake (toString ./.)).devShells.\"${system}\" or { }) ? default")
           if [[ "${available}" == true ]]; then
             nix develop --command true
           else
