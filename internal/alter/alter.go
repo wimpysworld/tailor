@@ -364,6 +364,7 @@ func executeWithHooks(cfg *config.Config, dir string, mode ApplyMode, client *ap
 	report := buildReport(command, context, repoResults, labelResults, variableResults, swatchResults, mode)
 	appendManagedReporting(&report, cfg, managedResults, dir)
 	appendDependabotReporting(&report, dependabot, dependabotResults)
+	appendUnlistedReporting(&report, cfg)
 	if wiki != nil {
 		appendGuidance(&report, wiki.nextSteps, output.GuidanceRequired)
 	}
